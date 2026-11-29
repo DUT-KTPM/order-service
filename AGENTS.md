@@ -2,7 +2,7 @@
 
 ## Current scope and authoritative sources
 
-Project Initialization only: technical NestJS scaffold with GET /health, validation/error handling, configuration and tests. Do not implement business logic, Domain Entities/States, repository implementations, schema or actual migrations until separately requested. Do not configure shared Nginx/Compose or initialize frontend. No automatic commit or push; user review is required.
+Current user-authorized scope (29/11/2026): complete order-service according to the approved requirements and API contracts, incrementally so the user can understand each step. Domain models/States, Application use cases, repository adapters, ORM mappings, service-owned schema/migration files, APIs, authentication/authorization integration and tests are authorized. This supersedes initialization-only restrictions in older shared instructions and reference snapshots for order-service. Follow the agreed sequence: Money; OrderItem; Order with State Pattern; Domain checkout; Application; persistence; gateways/auth/API; integrated verification. Implement only the step currently requested and explain its code and test results before moving on. The current step is Money and its unit tests. Stay within approved business/architecture boundaries; coordinate contract changes. Do not configure shared Nginx/Compose or initialize frontend. No automatic commit or push; user review is required.
 
 Canonical design is GitHub DUT-KTPM/infrastructure, locally ../infrastructure/AGENTS.md and ../infrastructure/docs/. Read it when accessible. A full readable reference snapshot exists in docs/reference/ (including its AGENTS.md and all design docs), with source base commit and SHA-256 manifest in docs/reference/source-manifest.json. Read docs/reference/SOURCE.md first. Snapshots are references, not independently editable contracts or permission to implement illustrative design code. Later user instructions take precedence. Refresh canonical docs and all affected provider/consumer copies together when approved contracts change.
 
@@ -16,7 +16,7 @@ Order is the Aggregate Root, containing OrderItem Entities and local Money Value
 
 ## Database ownership
 
-Only this service's independent Neon Project and its default database neondb. Planned tables: orders, order_items. Identical neondb names across projects do not mean shared ownership. DATABASE_URL is runtime; DIRECT_DATABASE_URL is the direct endpoint on the SAME owned project/database for future migrations. Use TLS with certificate verification, synchronize:false, migrationsRun:false. Never access another service's database or create cross-service FK/ORM joins. No real ORM entity/schema/migration in this phase. Local PostgreSQL is an explicit future offline fallback only, with separate databases and roles.
+Only this service's independent Neon Project and its default database neondb. Owned tables: orders, order_items. Identical neondb names across projects do not mean shared ownership. DATABASE_URL is runtime; DIRECT_DATABASE_URL is the direct endpoint on the SAME owned project/database for explicit migrations. Use TLS with certificate verification, synchronize:false, migrationsRun:false. Never access another service's database or create cross-service FK/ORM joins. Implement ORM mappings and migration files in the persistence step; creating migration files does not authorize running them against a live database. Do not run destructive migrations without explicit approval. Local PostgreSQL is an explicit offline fallback only, with separate databases and roles.
 
 ## API contracts and dependencies
 
@@ -24,9 +24,9 @@ Public: POST /api/orders (STAFF), GET /api/orders, /api/orders/active, /api/orde
 
 Menu for current Product data; Table for occupy/release; User for current auth-status. Billing consumes internal checkout operations. No direct SQL into those services and no callback into Billing to inspect invoice storage.
 
-These are planned APIs only; initialization implements GET /health on 3004 and Swagger /docs, /docs-json. Health returns {data:{status:'ok',service:'order-service'}} and checks process liveness only. Runtime Swagger must not claim business endpoints are implemented. Future success envelopes {data}, paged lists {data,meta}; errors {error:{code,message,details}}; 204 has no body. PATCH User/Product/Table information rejects empty {} and unknown properties (minProperties:1, additionalProperties:false); optional fields alone do not enforce nonempty PATCH. Do not implement business DTOs now.
+Implement business APIs and Presentation DTOs in the API step against the official contracts. Preserve GET /health on 3004 and Swagger /docs, /docs-json. Health returns {data:{status:'ok',service:'order-service'}} and checks process liveness only, including with DB disabled. Runtime Swagger must describe only implemented endpoints. Success envelopes {data}, paged lists {data,meta}; errors {error:{code,message,details}}; 204 has no body. PATCH User/Product/Table information rejects empty {} and unknown properties (minProperties:1, additionalProperties:false); optional fields alone do not enforce nonempty PATCH.
 
-Protected APIs must enforce exact role/current ACTIVE status (fail closed), JWT RS256 30-minute validity/issuer/audience/sub and internal X-Service-Name + X-Service-Token caller allowlists. Do not implement authentication during initialization or expose internal routes via Gateway. Pagination defaults page=1/limit=20/max=100.
+Protected APIs must enforce exact role/current ACTIVE status (fail closed), JWT RS256 30-minute validity/issuer/audience/sub and internal X-Service-Name + X-Service-Token caller allowlists. Implement authentication/authorization integration in the gateways/auth/API step; do not expose internal routes via Gateway. Pagination defaults page=1/limit=20/max=100.
 
 ## Clean Architecture and Dependency Rule
 
@@ -44,9 +44,11 @@ No Domain BaseEntity. Optional BaseOrmEntity/AuditableOrmEntity are Infrastructu
 
 ## Conventions and verification
 
+Branch workflow: main is the integration branch; do not create or require develop. Use focused feature branches for each agreed step and merge into main when the user requests it. Commit/push authorization applies to the requested step, not automatically to later work.
+
 Use Node.js 24.21.0 LTS, npm 11.19.0, pinned NestJS 11.2.12 and matching package-lock.json. Keep each repository independently installable/buildable; no root npm workspace/shared source. Files kebab-case, types/classes PascalCase, methods camelCase, enum values UPPER_SNAKE_CASE. Use .dto.ts for HTTP DTOs, Input/Output for Application types, .orm-entity.ts for mappings, .use-case.ts for use cases. DTOs never expose ORM objects/password hashes/secrets. DI tokens/factories belong at Composition Root.
 
-Run npm install (npm ci when using the reviewed lock), npm run build, npm run lint, npm run format:check and npm test. npm test runs Jest projects test/unit, test/integration, test/e2e; selectors are test:unit/test:integration/test:e2e. Current integration tests exercise a test-only HTTP controller and global pipeline; current E2E proves DB-free health/Swagger. Test-only routes must never enter AppModule. Future Domain tests use pure TypeScript, Application tests fake ports, DB integration uses a separately authorized isolated owned DB. Do not claim business/concurrency/Neon tests have passed at initialization.
+Run npm install (npm ci when using the reviewed lock), npm run build, npm run lint, npm run format:check and npm test. npm test runs Jest projects test/unit, test/integration, test/e2e; selectors are test:unit/test:integration/test:e2e. Add relevant tests in each implementation step and preserve existing DB-free health/Swagger and HTTP pipeline coverage. Test-only routes must never enter AppModule. Domain tests use pure TypeScript, Application tests fake ports, DB integration uses a separately authorized isolated owned DB. Report only checks actually executed and identify untested business/concurrency/Neon behavior explicitly.
 
 ## Prohibitions and accepted MVP limits
 
@@ -56,7 +58,7 @@ Exactly six designed tables across five contexts. No order_operations, checkout_
 
 ## Order Aggregate, State and consistency guidance for the next implementation phase
 
-- OrderState/OpenState/PaidState/CancelledState belong to Domain. Only OPEN/PAID/CANCELLED business states. Delegate behavior through State; no public setStatus. Rehydrate State with mapper from persisted enum without recreating identity/snapshots/version. Do not implement these classes in initialization.
+- OrderState/OpenState/PaidState/CancelledState belong to Domain. Only OPEN/PAID/CANCELLED business states. Delegate behavior through State; no public setStatus. Rehydrate State with mapper from persisted enum without recreating identity/snapshots/version. Implement these classes in the Order/State step.
 - OPEN permits changes/cancel only without checkout lock; PAID/CANCELLED are immutable terminal states. An empty OPEN order may exist but cannot check out.
 - Checkout Lock is nullable orders.checkout_id, not a fourth state, lease, TTL or distributed mutex. prepare validates OPEN/nonempty/expectedVersion; same holding checkoutId returns snapshot before old preview version validation; another key conflicts. Keep checkoutId after PAID. mark-paid by the same key is a no-op without a new version/closedAt. abort only matching key when Billing knows compensation is safe, never just because a timeout elapsed.
 - Optimistic Locking uses expectedVersion/CAS and local transaction for Order plus all items. No SQL transaction remains open across HTTP; failed CAS rolls back item mutations. A partial unique index ensures at most one OPEN/table. No-op replay does not increment version.

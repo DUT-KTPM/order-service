@@ -1,6 +1,6 @@
 # order-service
 
-CSMS technical NestJS scaffold, port **3004**. No business APIs, Domain Entities, repositories, schema or migrations have been implemented.
+CSMS NestJS service, port **3004**, being implemented incrementally. Step 1 adds the pure TypeScript Money Value Object and unit tests. No business APIs, Domain Entities, repository adapters, schema or migrations have been implemented.
 
 ## Install and run
 
@@ -31,11 +31,11 @@ npm run format:check
 npm test
 ```
 
-Tests cover unit configuration boundaries, integrated validation/error filtering, and the complete DB-free health application. See [test/README.md](test/README.md).
+Tests cover Money validation, arithmetic, overflow and immutability; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
 
 ## Architecture
 
-- `src/domain`: entities, value objects, states, enums, repository interfaces, errors (empty in this phase).
+- `src/domain`: Money Value Object and its validation error; entities, states, enums and repository interfaces remain unimplemented.
 - `src/application`: use-cases, dto input/output, ports (empty).
 - `src/infrastructure`: config; persistence entities/mappers/repositories/migrations and external gateways/DTOs remain empty.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
@@ -43,6 +43,19 @@ Tests cover unit configuration boundaries, integrated validation/error filtering
 - `test/unit`, `test/integration`, `test/e2e`: separate Jest projects.
 
 Domain/Application must stay independent of NestJS/ORM/HTTP DTOs. No Domain BaseEntity or shared code package. See [AGENTS.md](AGENTS.md).
+
+## Step 1: Money
+
+`src/domain/value-objects/money.ts` represents an immutable integer VND amount from 0 to Number.MAX_SAFE_INTEGER (9007199254740991). Zero supports the total of an empty order; positive unit prices will be enforced by OrderItem in a later step. There is no currency field because the service uses VND only.
+
+```ts
+const unitPrice = new Money(30000);
+const subtotal = unitPrice.multiply(3); // 90000 VND
+const total = subtotal.add(new Money(35000)); // 125000 VND
+unitPrice.equals(new Money(30000)); // true, compares values
+```
+
+Construction rejects negative, fractional and unsafe amounts. Multiplication requires a positive safe integer; the OrderItem quantity limit belongs to the next step. Addition and multiplication return new Money objects, validate the resulting amount and leave their operands unchanged. Invalid input or overflow throws MoneyValidationError, a plain Domain error with code VALIDATION_ERROR and field amount or quantity; no HTTP mapping is introduced yet. Object.freeze prevents runtime mutation as well as TypeScript's readonly restriction.
 
 ## Database configuration
 
@@ -63,4 +76,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Scope limits: no business logic, actual database schema/migration, authentication implementation, recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. The current step implements only Money and its unit tests; later steps cover the remaining service behavior. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
