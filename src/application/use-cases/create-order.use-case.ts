@@ -2,12 +2,13 @@ import { Order } from '../../domain/entities/order';
 import { OpenOrderConflictError } from '../../domain/errors/open-order-conflict.error';
 import { OrderIdentityConflictError } from '../../domain/errors/order-identity-conflict.error';
 import { IOrderRepository } from '../../domain/repositories/order.repository.interface';
+import { requireActiveStaff } from '../authorization/require-active-staff';
 import { CreateOrderInput } from '../dto/create-order.input';
 import { CreateOrderOutput } from '../dto/create-order.output';
 import { toOrderOutput } from '../dto/order.output';
 import { OrderApplicationError } from '../errors/order-application.error';
 import { ITableGateway } from '../ports/table.gateway.interface';
-import { IUserGateway, UserAuthStatus } from '../ports/user.gateway.interface';
+import { IUserGateway } from '../ports/user.gateway.interface';
 
 export class CreateOrderUseCase {
   constructor(
@@ -27,7 +28,7 @@ export class CreateOrderUseCase {
       tableId: input.tableId,
       staffId: actorId,
     });
-    await this.requireActiveStaff(actorId);
+    await requireActiveStaff(this.users, actorId);
 
     let existing: Order | null;
     try {
@@ -76,31 +77,6 @@ export class CreateOrderUseCase {
       throw this.unavailable(candidate.id, 'order-repository', true);
     }
     return { order: toOrderOutput(saved), created: true };
-  }
-
-  private async requireActiveStaff(actorId: string): Promise<void> {
-    let account: UserAuthStatus | null;
-    try {
-      account = await this.users.getAuthStatus(actorId);
-    } catch {
-      throw new OrderApplicationError('DEPENDENCY_UNAVAILABLE', {
-        dependency: 'user',
-      });
-    }
-    if (account === null) throw new OrderApplicationError('UNAUTHORIZED');
-    if (account.id.toLowerCase() !== actorId.toLowerCase()) {
-      throw new OrderApplicationError('DEPENDENCY_UNAVAILABLE', {
-        dependency: 'user',
-      });
-    }
-    if (account.status === 'LOCKED')
-      throw new OrderApplicationError('ACCOUNT_LOCKED');
-    if (account.status !== 'ACTIVE') {
-      throw new OrderApplicationError('DEPENDENCY_UNAVAILABLE', {
-        dependency: 'user',
-      });
-    }
-    if (account.role !== 'STAFF') throw new OrderApplicationError('FORBIDDEN');
   }
 
   private replay(existing: Order, candidate: Order): CreateOrderOutput {

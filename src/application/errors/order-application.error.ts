@@ -6,6 +6,11 @@ const messages = {
   TABLE_NOT_FOUND: 'Table was not found',
   TABLE_INACTIVE: 'Table is inactive',
   TABLE_OCCUPIED: 'Table is occupied',
+  ORDER_NOT_FOUND: 'Order was not found',
+  PRODUCT_NOT_FOUND: 'Product was not found',
+  PRODUCT_UNAVAILABLE: 'Product is unavailable',
+  PRODUCT_PRICE_CHANGED:
+    'Product price changed; add a new line at the current price',
   DEPENDENCY_UNAVAILABLE: 'A required dependency is unavailable',
 } as const;
 
