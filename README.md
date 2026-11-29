@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Step 1 adds the pure TypeScript Money Value Object and unit tests. No business APIs, Domain Entities, repository adapters, schema or migrations have been implemented.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–2 add the pure TypeScript Money Value Object, OrderItem Entity and unit tests. Order/State, business APIs, repository adapters, schema and migrations are not implemented yet.
 
 ## Install and run
 
@@ -31,11 +31,11 @@ npm run format:check
 npm test
 ```
 
-Tests cover Money validation, arithmetic, overflow and immutability; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
+Tests cover Money validation/arithmetic and OrderItem creation, rehydration, snapshot preservation, quantity changes and subtotal overflow; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
 
 ## Architecture
 
-- `src/domain`: Money Value Object and its validation error; entities, states, enums and repository interfaces remain unimplemented.
+- `src/domain`: Money Value Object, OrderItem Entity and their validation errors; Order, states, enums and repository interfaces remain unimplemented.
 - `src/application`: use-cases, dto input/output, ports (empty).
 - `src/infrastructure`: config; persistence entities/mappers/repositories/migrations and external gateways/DTOs remain empty.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
@@ -46,7 +46,7 @@ Domain/Application must stay independent of NestJS/ORM/HTTP DTOs. No Domain Base
 
 ## Step 1: Money
 
-`src/domain/value-objects/money.ts` represents an immutable integer VND amount from 0 to Number.MAX_SAFE_INTEGER (9007199254740991). Zero supports the total of an empty order; positive unit prices will be enforced by OrderItem in a later step. There is no currency field because the service uses VND only.
+`src/domain/value-objects/money.ts` represents an immutable integer VND amount from 0 to Number.MAX_SAFE_INTEGER (9007199254740991). Zero supports the total of an empty order; OrderItem enforces positive unit prices. There is no currency field because the service uses VND only.
 
 ```ts
 const unitPrice = new Money(30000);
@@ -55,7 +55,15 @@ const total = subtotal.add(new Money(35000)); // 125000 VND
 unitPrice.equals(new Money(30000)); // true, compares values
 ```
 
-Construction rejects negative, fractional and unsafe amounts. Multiplication requires a positive safe integer; the OrderItem quantity limit belongs to the next step. Addition and multiplication return new Money objects, validate the resulting amount and leave their operands unchanged. Invalid input or overflow throws MoneyValidationError, a plain Domain error with code VALIDATION_ERROR and field amount or quantity; no HTTP mapping is introduced yet. Object.freeze prevents runtime mutation as well as TypeScript's readonly restriction.
+Construction rejects negative, fractional and unsafe amounts. Multiplication requires a positive safe integer; OrderItem adds its own quantity limit. Addition and multiplication return new Money objects, validate the resulting amount and leave their operands unchanged. Invalid input or overflow throws MoneyValidationError, a plain Domain error with code VALIDATION_ERROR and field amount or quantity; no HTTP mapping is introduced yet. Object.freeze prevents runtime mutation as well as TypeScript's readonly restriction.
+
+## Step 2: OrderItem
+
+`src/domain/entities/order-item.ts` represents one order line: id, productId, productName, unitPrice (Money) and quantity. The application supplies UUID identities and the name/price snapshot. Creation and rehydration validate and copy their input; neither generates new IDs nor fetches current Menu data. Names retain their supplied text and contain 1–150 Unicode code points, matching the upstream Menu name and designed storage length. Unit price must be positive, and quantity is an integer from 1 to 2147483647.
+
+`changeQuantity(3)` sets the absolute quantity to 3 while preserving identity, name and price. It validates quantity and subtotal before mutation; failure leaves the line unchanged. `calculateSubtotal()` returns Money equal to unitPrice multiplied by quantity, without storing a second derived total. Invalid line fields throw OrderItemValidationError; subtotal overflow uses MoneyValidationError.
+
+Example: 2 coffees recorded at 30000 VND and 1 coffee recorded later at 35000 VND are separate lines totaling 95000 VND. The future Order aggregate decides merging by productId AND unitPrice and preserves the original name snapshot. Order will own item mutations and expose copies or read-only snapshots instead of mutable item references. Application will verify Menu availability/current price before adding or increasing quantity. These checks are not implemented by the standalone OrderItem; it has no repository, HTTP endpoint or state machine of its own.
 
 ## Database configuration
 
@@ -76,4 +84,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Implementation follows the incremental sequence in AGENTS.md. The current step implements only Money and its unit tests; later steps cover the remaining service behavior. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. Money and OrderItem with unit tests are implemented; the next step is Order with State Pattern. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
