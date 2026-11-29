@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–2 add the pure TypeScript Money Value Object, OrderItem Entity and unit tests. Order/State, business APIs, repository adapters, schema and migrations are not implemented yet.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–3 add Money, OrderItem, the Order aggregate and State Pattern with unit tests. Order checkout workflows, business APIs, repository adapters, schema and migrations are not implemented yet.
 
 ## Install and run
 
@@ -31,11 +31,11 @@ npm run format:check
 npm test
 ```
 
-Tests cover Money validation/arithmetic and OrderItem creation, rehydration, snapshot preservation, quantity changes and subtotal overflow; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
+Tests cover Money, OrderItem, Order item mutations/totals/cancellation, state/lock guards, atomic rejection and defensive copying; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
 
 ## Architecture
 
-- `src/domain`: Money Value Object, OrderItem Entity and their validation errors; Order, states, enums and repository interfaces remain unimplemented.
+- `src/domain`: Money, OrderItem, Order, OrderStatus, three concrete States, state restoration and Domain errors; repository interfaces remain unimplemented.
 - `src/application`: use-cases, dto input/output, ports (empty).
 - `src/infrastructure`: config; persistence entities/mappers/repositories/migrations and external gateways/DTOs remain empty.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
@@ -63,7 +63,19 @@ Construction rejects negative, fractional and unsafe amounts. Multiplication req
 
 `changeQuantity(3)` sets the absolute quantity to 3 while preserving identity, name and price. It validates quantity and subtotal before mutation; failure leaves the line unchanged. `calculateSubtotal()` returns Money equal to unitPrice multiplied by quantity, without storing a second derived total. Invalid line fields throw OrderItemValidationError; subtotal overflow uses MoneyValidationError.
 
-Example: 2 coffees recorded at 30000 VND and 1 coffee recorded later at 35000 VND are separate lines totaling 95000 VND. The future Order aggregate decides merging by productId AND unitPrice and preserves the original name snapshot. Order will own item mutations and expose copies or read-only snapshots instead of mutable item references. Application will verify Menu availability/current price before adding or increasing quantity. These checks are not implemented by the standalone OrderItem; it has no repository, HTTP endpoint or state machine of its own.
+Example: 2 coffees recorded at 30000 VND and 1 coffee recorded later at 35000 VND are separate lines totaling 95000 VND. Order decides merging by productId AND unitPrice and preserves the original name snapshot. Order owns item mutations and exposes defensive item copies instead of mutable internal references. Application will verify Menu availability/current price before adding or increasing quantity. These checks are not implemented by the standalone OrderItem; it has no repository, HTTP endpoint or state machine of its own.
+
+## Step 3: Order and State Pattern
+
+`Order.create` creates an empty OPEN order from application-supplied order/table/staff IDs, version 1, no checkout lock and no close time. `Order.rehydrate` restores stored identity, items, state, lock, version and timestamps without replaying creation. Rehydration validates the stored status/lock/close-time combination, unique line IDs and product/price pairs, valid line data and safe aggregate total. A locked or paid order must contain items.
+
+`Order.addItem` merges the same productId and unitPrice while retaining the existing line ID and historical name; different prices remain separate lines. UUID comparisons are case-insensitive. `updateItemQuantity` sets absolute quantity, with identical quantity a no-op. `removeItem` can leave an empty OPEN order. All changes validate a candidate item list and its total before applying it, so failures leave the aggregate unchanged. `calculateTotal` derives Money from the line subtotals. Order copies input and output items and dates; changing a returned item cannot bypass its rules.
+
+`OrderState` is the behavior interface. OpenState allows edits and returns CancelledState from cancel; PaidState and CancelledState reject changes with their corresponding Domain error code. Order derives status from its private State, so there is no public status setter. `Order.cancel` requests the next State, checks the checkout lock, then records the next State and close/update times while retaining line snapshots. An OPEN order restored with a checkout lock rejects edits/cancel. Terminal orders are read-only; cancel replay belongs to a later Application use case.
+
+The State interface already declares prepareCheckout/markAsPaid permissions as designed. These methods alone do not perform payment or validate a checkout key. Order does not yet expose prepare/mark-paid/abort operations: that is step 4. Current Menu availability/price checks, actor authorization, stable-ID create replay, database transactions, CAS and table occupy/release remain later Application/Infrastructure work.
+
+`Order.version` remains the version loaded from persistence. The future repository will compare it with the stored version, increment on a successful changed save and return a rehydrated saved aggregate. The current in-memory methods update timestamps but do not claim optimistic concurrency protection. No-op quantity updates retain the timestamp and version.
 
 ## Database configuration
 
@@ -84,4 +96,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Implementation follows the incremental sequence in AGENTS.md. Money and OrderItem with unit tests are implemented; the next step is Order with State Pattern. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. Money, OrderItem and Order/State with unit tests are implemented; the next step is Domain checkout. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
