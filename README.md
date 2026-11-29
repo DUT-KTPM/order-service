@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–3 add Money, OrderItem, the Order aggregate and State Pattern with unit tests. Order checkout workflows, business APIs, repository adapters, schema and migrations are not implemented yet.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 add Money, OrderItem, Order/State and Domain checkout with unit tests. Application coordination, business APIs, repository adapters, schema and migrations are not implemented yet.
 
 ## Install and run
 
@@ -31,7 +31,7 @@ npm run format:check
 npm test
 ```
 
-Tests cover Money, OrderItem, Order item mutations/totals/cancellation, state/lock guards, atomic rejection and defensive copying; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
+Tests cover Money, OrderItem, Order/State, Domain checkout and idempotent no-ops, atomic rejection and defensive copying; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
 
 ## Architecture
 
@@ -73,9 +73,19 @@ Example: 2 coffees recorded at 30000 VND and 1 coffee recorded later at 35000 VN
 
 `OrderState` is the behavior interface. OpenState allows edits and returns CancelledState from cancel; PaidState and CancelledState reject changes with their corresponding Domain error code. Order derives status from its private State, so there is no public status setter. `Order.cancel` requests the next State, checks the checkout lock, then records the next State and close/update times while retaining line snapshots. An OPEN order restored with a checkout lock rejects edits/cancel. Terminal orders are read-only; cancel replay belongs to a later Application use case.
 
-The State interface already declares prepareCheckout/markAsPaid permissions as designed. These methods alone do not perform payment or validate a checkout key. Order does not yet expose prepare/mark-paid/abort operations: that is step 4. Current Menu availability/price checks, actor authorization, stable-ID create replay, database transactions, CAS and table occupy/release remain later Application/Infrastructure work.
+The State interface declares prepareCheckout/markAsPaid permissions as designed. These methods alone do not perform payment or validate a checkout key; Order adds the local checkout rules in step 4 below. Current Menu availability/price checks, actor authorization, stable-ID create replay, database transactions, CAS and table occupy/release remain later Application/Infrastructure work.
 
 `Order.version` remains the version loaded from persistence. The future repository will compare it with the stored version, increment on a successful changed save and return a rehydrated saved aggregate. The current in-memory methods update timestamps but do not claim optimistic concurrency protection. No-op quantity updates retain the timestamp and version.
+
+## Step 4: Domain checkout
+
+`prepareCheckout(checkoutId, expectedVersion)` requires a valid UUID and an OPEN order. If the order already holds the same key, it returns without mutation before comparing the old preview version. Another held key fails with CHECKOUT_IN_PROGRESS. A new checkout requires a valid matching expectedVersion and nonempty items, then records the key and updatedAt. It stays OPEN; the existing item/cancel guards now block changes. UUID comparisons are case-insensitive. The method changes only the in-memory aggregate; the future use case must persist the lock through CAS before returning a checkout snapshot built from the saved aggregate.
+
+`markAsPaid(checkoutId)` requires the matching held key and delegates the state transition to State, records closedAt/updatedAt and retains checkoutId. PAID with the same key is a no-op, preserving timestamps and loaded version even after rehydration. Billing must call only after its invoice is committed; Order cannot inspect invoice storage or verify that precondition locally. This method does not charge money, create an invoice or release a table.
+
+`abortCheckout(checkoutId)` checks OPEN through State. It returns false without mutation if already unlocked, rejects another held key and returns true after clearing a matching lock and updating updatedAt. Status and line snapshots remain unchanged. PAID/CANCELLED cannot abort. Billing must first establish that compensation is safe: no invoice exists and no insert/commit or competing payment request has an unresolved outcome. A timeout alone is insufficient. There is no timer, TTL or automatic unlock/recovery.
+
+All rejected operations leave the aggregate unchanged. New checkout errors use the approved INVALID_CHECKOUT_ID, VERSION_CONFLICT and ORDER_IS_EMPTY codes. These are Domain errors, not HTTP mappings yet. Validation/authentication of requests, persisted version increments, transactions, checkout response mapping and Billing coordination belong to later steps. Domain unit tests do not demonstrate database concurrency or distributed recovery.
 
 ## Database configuration
 
@@ -96,4 +106,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Implementation follows the incremental sequence in AGENTS.md. Money, OrderItem and Order/State with unit tests are implemented; the next step is Domain checkout. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. Money, OrderItem, Order/State and Domain checkout with unit tests are implemented; the next step is Application use cases and ports. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.

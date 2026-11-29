@@ -226,6 +226,77 @@ export class Order {
     this.#properties = { ...this.#properties, updatedAt: now, closedAt: now };
   }
 
+  prepareCheckout(checkoutId: string, expectedVersion: number): void {
+    Order.validateCheckoutId(checkoutId);
+    this.#state.prepareCheckout();
+    // A retry must recognize the held key before comparing the old preview version.
+    if (this.hasCheckoutId(checkoutId)) return;
+    this.ensureNotCheckingOut();
+    if (
+      !Number.isInteger(expectedVersion) ||
+      expectedVersion < 1 ||
+      expectedVersion > 2147483647
+    ) {
+      throw new OrderValidationError(
+        'expectedVersion',
+        'Expected version must be an integer from 1 to 2147483647',
+      );
+    }
+    if (this.version !== expectedVersion) {
+      throw new OrderRuleError('VERSION_CONFLICT');
+    }
+    if (this.#items.length === 0) {
+      throw new OrderRuleError('ORDER_IS_EMPTY');
+    }
+    this.#properties = {
+      ...this.#properties,
+      checkoutId: checkoutId.toLowerCase(),
+      updatedAt: new Date(),
+    };
+  }
+
+  /** Billing calls only after its invoice commit; Order cannot inspect that DB. */
+  markAsPaid(checkoutId: string): void {
+    Order.validateCheckoutId(checkoutId);
+    if (this.status === OrderStatus.PAID && this.hasCheckoutId(checkoutId)) {
+      return;
+    }
+    if (!this.hasCheckoutId(checkoutId)) {
+      throw new OrderRuleError('INVALID_CHECKOUT_ID');
+    }
+    const nextState = this.#state.markAsPaid();
+    const now = new Date();
+    this.#state = nextState;
+    // Retain checkoutId so a repeated confirmation is a no-op.
+    this.#properties = { ...this.#properties, updatedAt: now, closedAt: now };
+  }
+
+  /** Billing must establish safe compensation before requesting this operation. */
+  abortCheckout(checkoutId: string): boolean {
+    Order.validateCheckoutId(checkoutId);
+    this.#state.prepareCheckout();
+    if (this.checkoutId === null) return false;
+    if (!this.hasCheckoutId(checkoutId)) {
+      throw new OrderRuleError('INVALID_CHECKOUT_ID');
+    }
+    this.#properties = {
+      ...this.#properties,
+      checkoutId: null,
+      updatedAt: new Date(),
+    };
+    return true;
+  }
+
+  private hasCheckoutId(checkoutId: string): boolean {
+    return this.checkoutId?.toLowerCase() === checkoutId.toLowerCase();
+  }
+
+  private static validateCheckoutId(checkoutId: string): void {
+    if (!Order.isUuid(checkoutId)) {
+      throw new OrderRuleError('INVALID_CHECKOUT_ID');
+    }
+  }
+
   private replaceItems(items: OrderItem[]): void {
     Order.totalOf(items);
     this.#items = items;
@@ -258,14 +329,18 @@ export class Order {
   }
 
   private static validateId(value: string, field: string): void {
-    if (
-      typeof value !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        value,
-      )
-    ) {
+    if (!Order.isUuid(value)) {
       throw new OrderValidationError(field, field + ' must be a UUID');
     }
+  }
+
+  private static isUuid(value: string): boolean {
+    return (
+      typeof value === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        value,
+      )
+    );
   }
 
   private static validateDate(value: Date, field: string): void {
