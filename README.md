@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 add Money, OrderItem, Order/State and Domain checkout with unit tests. Application coordination, business APIs, repository adapters, schema and migrations are not implemented yet.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement the Domain; Application slice 5a adds CreateOrderUseCase with repository/User/Table interfaces and unit tests. Other use cases, business APIs, repository/HTTP adapters, schema and migrations are not implemented yet.
 
 ## Install and run
 
@@ -31,12 +31,12 @@ npm run format:check
 npm test
 ```
 
-Tests cover Money, OrderItem, Order/State, Domain checkout and idempotent no-ops, atomic rejection and defensive copying; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
+Tests cover Domain behavior and CreateOrderUseCase using fake dependencies, including authorization, stable-ID replay and failure handling; unit configuration boundaries; integrated validation/error filtering; and the complete DB-free health application. See [test/README.md](test/README.md).
 
 ## Architecture
 
-- `src/domain`: Money, OrderItem, Order, OrderStatus, three concrete States, state restoration and Domain errors; repository interfaces remain unimplemented.
-- `src/application`: use-cases, dto input/output, ports (empty).
+- `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
+- `src/application`: CreateOrderUseCase, plain input/output, User/Table ports and typed Application errors; other use cases/ports remain unimplemented.
 - `src/infrastructure`: config; persistence entities/mappers/repositories/migrations and external gateways/DTOs remain empty.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
@@ -87,6 +87,20 @@ The State interface declares prepareCheckout/markAsPaid permissions as designed.
 
 All rejected operations leave the aggregate unchanged. New checkout errors use the approved INVALID_CHECKOUT_ID, VERSION_CONFLICT and ORDER_IS_EMPTY codes. These are Domain errors, not HTTP mappings yet. Validation/authentication of requests, persisted version increments, transactions, checkout response mapping and Billing coordination belong to later steps. Domain unit tests do not demonstrate database concurrency or distributed recovery.
 
+## Application slice 5a: Create Order
+
+The Application step is split into small slices for review and explanation. This slice implements CreateOrderUseCase only; it is not connected to an HTTP controller or AppModule yet.
+
+CreateOrderInput contains stable orderId and tableId. execute(input, actorId) receives actorId separately from the future verified authentication boundary, never from an arbitrary staffId in request data. It validates a candidate Order before side effects, reads current role/status through IUserGateway and requires ACTIVE STAFF. MANAGER has no inherited STAFF permission; missing users, locked accounts and unavailable identity dependencies fail closed before order lookup/occupation.
+
+The use case looks up orderId before calling ITableGateway. Existing orders with the same tableId/staffId return their current data with created=false, including PAID/CANCELLED. Mismatched data returns IDEMPOTENCY_KEY_REUSED without exposing the existing actor's order. A new request calls occupy(tableId, orderId), then saves an empty OPEN aggregate with insert-only semantics and returns created=true. Output is plain data with recorded prices/totals and ISO timestamps, no checkoutId or mutable Domain objects. Presentation will later choose the response status/envelope.
+
+IOrderRepository currently declares findById/save, the methods needed here. save(order, null) means insert only; a numeric expectedVersion is reserved for later CAS updates. Infrastructure must save Order/items in a local transaction, never hold that transaction over HTTP, preserve the partial unique OPEN/table invariant and return the rehydrated saved aggregate. Identity conflicts are reread and classified as replay/mismatch. A partial-unique OPEN-table conflict becomes TABLE_OCCUPIED. Tests fake these outcomes; no SQL constraints or concurrency have been exercised yet.
+
+The Table port currently provides occupy only. Its future adapter must validate that the requested table is occupied by the requested order, authenticate internal calls and map known table failures. User/Table wire DTOs remain Infrastructure work; these ports are plain Application contracts. Menu is not needed to create an empty order and will be added with item use cases.
+
+Unknown occupy/save outcomes return DEPENDENCY_UNAVAILABLE with stable orderId and manualReconciliationRequired=true. The use case does not automatically retry, release the table or infer rollback from a timeout. This slice has no sufficient proof that concurrent/unresolved work makes compensation safe, so persistence failures after occupy are left for reconciliation or a later sequential retry with the same ID. The accepted delayed/concurrent-request limitations remain; there is no operation ledger, worker, lock framework or recovery promise.
+
 ## Database configuration
 
 This service owns one independent Neon Project and its default **neondb**; each other service has its own project/credentials even though the database name is identical. Set DATABASE_ENABLED=true and a local DATABASE_URL only when intentionally checking your owned project. Neon requires TLS; configuration verifies certificates and rejects non-TLS URLs. synchronize and migrationsRun are always false. No schema creation occurs. DIRECT_DATABASE_URL is the non-pooler URL to the same owned project/neondb, reserved for future explicit migrations; createMigrationOptions only builds options, it does not run migrations. There is no migration CLI/script or migration yet.
@@ -106,4 +120,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Implementation follows the incremental sequence in AGENTS.md. Money, OrderItem, Order/State and Domain checkout with unit tests are implemented; the next step is Application use cases and ports. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. Domain and Application slice 5a (Create Order) are implemented. Next are the remaining Application slices: item use cases, queries/cancellation and internal checkout coordination. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.

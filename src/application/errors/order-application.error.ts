@@ -1,0 +1,22 @@
+const messages = {
+  UNAUTHORIZED: 'Authenticated user was not found',
+  ACCOUNT_LOCKED: 'Account is locked',
+  FORBIDDEN: 'This operation requires the STAFF role',
+  IDEMPOTENCY_KEY_REUSED: 'Order identity was reused with different data',
+  TABLE_NOT_FOUND: 'Table was not found',
+  TABLE_INACTIVE: 'Table is inactive',
+  TABLE_OCCUPIED: 'Table is occupied',
+  DEPENDENCY_UNAVAILABLE: 'A required dependency is unavailable',
+} as const;
+
+export type OrderApplicationCode = keyof typeof messages;
+
+export class OrderApplicationError extends Error {
+  constructor(
+    readonly code: OrderApplicationCode,
+    readonly details: Readonly<Record<string, unknown>> | null = null,
+  ) {
+    super(messages[code]);
+    this.name = 'OrderApplicationError';
+  }
+}
