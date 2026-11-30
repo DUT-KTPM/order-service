@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5b add create-order and add/update/remove-item use cases with ports and unit tests. Query/cancel/internal-checkout use cases, business APIs, repository/HTTP adapters, schema and migrations are not implemented yet.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Internal-checkout use cases, business APIs, repository/HTTP adapters, schema and migrations are not implemented yet.
 
 ## Install and run
 
@@ -31,12 +31,12 @@ npm run format:check
 npm test
 ```
 
-Tests cover Domain and Application create/item operations with fake dependencies, including current authorization, stable-ID replay, Menu snapshots/price checks, version conflicts and failure handling; configuration boundaries; the integrated HTTP pipeline; and DB-free health/Swagger. See [test/README.md](test/README.md).
+Tests cover Domain and Application create/item/query/cancel operations with fake dependencies, including current authorization, stable-ID replay, Menu snapshots/price checks, version conflicts and failure handling; configuration boundaries; the integrated HTTP pipeline; and DB-free health/Swagger. See [test/README.md](test/README.md).
 
 ## Architecture
 
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
-- `src/application`: create/add/update/remove use cases, plain input/output, User/Table/Menu/ID generator ports, shared authorization and typed errors; query/cancel/internal-checkout use cases remain unimplemented.
+- `src/application`: create/add/update/remove/query/cancel use cases, plain input/output, User/Table/Menu/ID generator ports, shared authorization and typed errors; internal-checkout use cases remain unimplemented.
 - `src/infrastructure`: config; persistence entities/mappers/repositories/migrations and external gateways/DTOs remain empty.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
@@ -97,7 +97,7 @@ The use case looks up orderId before calling ITableGateway. Existing orders with
 
 IOrderRepository currently declares findById/save, the methods needed here. save(order, null) means insert only; a numeric expectedVersion is reserved for later CAS updates. Infrastructure must save Order/items in a local transaction, never hold that transaction over HTTP, preserve the partial unique OPEN/table invariant and return the rehydrated saved aggregate. Identity conflicts are reread and classified as replay/mismatch. A partial-unique OPEN-table conflict becomes TABLE_OCCUPIED. Tests fake these outcomes; no SQL constraints or concurrency have been exercised yet.
 
-The Table port currently provides occupy only. Its future adapter must validate that the requested table is occupied by the requested order, authenticate internal calls and map known table failures. User/Table wire DTOs remain Infrastructure work; these ports are plain Application contracts. Menu is not needed to create an empty order; it is used by the item use cases below.
+The Table port provides occupy and, from slice 5c, matching-owner release. Its future adapter must validate that the requested table is occupied by the requested order, authenticate internal calls and map known table failures. User/Table wire DTOs remain Infrastructure work; these ports are plain Application contracts. Menu is not needed to create an empty order; it is used by the item use cases below.
 
 Unknown occupy/save outcomes return DEPENDENCY_UNAVAILABLE with stable orderId and manualReconciliationRequired=true. The use case does not automatically retry, release the table or infer rollback from a timeout. This slice has no sufficient proof that concurrent/unresolved work makes compensation safe, so persistence failures after occupy are left for reconciliation or a later sequential retry with the same ID. The accepted delayed/concurrent-request limitations remain; there is no operation ledger, worker, lock framework or recovery promise.
 
@@ -112,6 +112,16 @@ Update quantity is absolute. Increases require an available Menu product at the 
 Changed operations call save(order, expectedVersion) and map the returned persisted aggregate to OrderOutput. Repository reads must return detached aggregates; mutations in a failed attempt must not alter stored data. Infrastructure must implement atomic Order/items CAS and return the updated version. Known VERSION_CONFLICT is preserved; unknown save outcomes are reported for reconciliation, never automatically retried. Helper functions share validation/load/save/Menu checks without adding a generic repository or service framework. Wire DTOs and runtime adapters are still Infrastructure work.
 
 Tests use a fake detached store that increments version on successful writes. They verify call/branch behavior, historical prices, no-op/decrease/remove independence from Menu, authorization, terminal/lock restrictions, overflow and failed save handling. They do not prove real SQL constraints, concurrent CAS, HTTP integration or distributed recovery. AppModule/Swagger still expose only technical health.
+
+## Application slice 5c: Queries and cancellation
+
+GetOrderUseCase reads detail (ORDER_NOT_FOUND when absent). GetActiveOrderUseCase reads the OPEN order for a table, including a checkout-locked order, or returns null. ListOrdersUseCase validates optional table/status filters and pagination (page 1–2147483647, default 1; limit 1–100, default 20), then returns plain orders/page/limit/total. The repository filters before pagination and orders by createdAt DESC, id DESC for stable ties. SQL paging/ordering/counting remains future adapter work. Queries require a current ACTIVE MANAGER or STAFF through requireActiveUser; mutations reuse it through requireActiveStaff and still reject Manager. Actor identity must come from the future verified authentication boundary. Public outputs omit checkoutId.
+
+CancelOrderUseCase requires current ACTIVE STAFF, loads a detached order, checks expectedVersion and calls Domain cancel for a new cancellation. It saves through CAS and waits for confirmed persistence before calling Table release(tableId, orderId). The release adapter must perform atomic matching-owner release; false (already free or another owner) is a successful no-op. Any Staff can cancel; staffId remains the original creator. Historical items/prices are retained.
+
+Already CANCELLED is handled before comparing the old version: return current snapshots without another save/version/timestamp change, and attempt matching-owner release again. Domain terminal-state rules remain intact. A Table error leaves the order CANCELLED and reports DEPENDENCY_UNAVAILABLE with orderId/manualReconciliationRequired=true. Ambiguous save never triggers release or automatic retry. An explicit later cancel request can reread persisted cancellation and release again; there is no background recovery or cross-service transaction.
+
+Tests verify authorization before order reads, pagination/filter delegation, missing detail versus absent active order, terminal snapshots, cancellation ordering, unchanged replay, state/lock/version rejection, CAS conflict, ambiguous save and Table failure followed by explicit retry. Fake repositories model detached saves/version increments; they do not prove real SQL constraints, sorting/pagination, concurrent CAS or atomic release. Controllers, DI, JWT verification, HTTP gateways and database adapters are still future work. These use cases are not registered in AppModule/Swagger yet.
 
 ## Database configuration
 
@@ -132,4 +142,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Implementation follows the incremental sequence in AGENTS.md. Domain and Application slices 5a–5b (Create Order and item operations) are implemented. Next are queries/cancellation and internal checkout coordination. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. Domain and Application slices 5a–5c (Create Order, item operations, public queries and cancellation) are implemented. Next are internal checkout use cases. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.

@@ -11,10 +11,10 @@ import {
   loadAvailableProduct,
   loadOrderForEdit,
   saveEditedOrder,
-  validateItemCommand,
+  validateOrderCommand,
   validateItemQuantity,
   validateUuid,
-} from './order-item-helpers';
+} from './order-helpers';
 
 export class AddOrderItemUseCase {
   constructor(
@@ -28,7 +28,7 @@ export class AddOrderItemUseCase {
     input: AddOrderItemInput,
     actorId: string,
   ): Promise<OrderOutput> {
-    validateItemCommand(input.orderId, input.expectedVersion, actorId);
+    validateOrderCommand(input.orderId, input.expectedVersion, actorId);
     validateUuid(input.productId, 'productId');
     validateItemQuantity(input.quantity);
     await requireActiveStaff(this.users, actorId);

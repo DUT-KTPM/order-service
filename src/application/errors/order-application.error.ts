@@ -1,7 +1,7 @@
 const messages = {
   UNAUTHORIZED: 'Authenticated user was not found',
   ACCOUNT_LOCKED: 'Account is locked',
-  FORBIDDEN: 'This operation requires the STAFF role',
+  FORBIDDEN: 'The current role is not allowed to perform this operation',
   IDEMPOTENCY_KEY_REUSED: 'Order identity was reused with different data',
   TABLE_NOT_FOUND: 'Table was not found',
   TABLE_INACTIVE: 'Table is inactive',

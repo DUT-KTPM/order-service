@@ -52,9 +52,14 @@ function storedOrder(
 function setup() {
   const orders: jest.Mocked<IOrderRepository> = {
     findById: jest.fn(),
+    findOpenByTableId: jest.fn(),
+    findPage: jest.fn(),
     save: jest.fn(),
   };
-  const tables: jest.Mocked<ITableGateway> = { occupy: jest.fn() };
+  const tables: jest.Mocked<ITableGateway> = {
+    occupy: jest.fn(),
+    release: jest.fn(),
+  };
   const users: jest.Mocked<IUserGateway> = { getAuthStatus: jest.fn() };
   orders.findById.mockResolvedValue(null);
   orders.save.mockImplementation((order) => Promise.resolve(order));

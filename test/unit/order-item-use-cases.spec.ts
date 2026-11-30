@@ -102,6 +102,8 @@ function setup(initial = sampleOrder()) {
   let stored = copy(initial);
   const orders: jest.Mocked<IOrderRepository> = {
     findById: jest.fn(),
+    findOpenByTableId: jest.fn(),
+    findPage: jest.fn(),
     save: jest.fn(),
   };
   const menu: jest.Mocked<IMenuGateway> = { getProduct: jest.fn() };

@@ -20,7 +20,7 @@ export function validateUuid(value: string, field: string): void {
   }
 }
 
-export function validateItemCommand(
+export function validateOrderCommand(
   orderId: string,
   expectedVersion: number,
   actorId: string,
@@ -53,6 +53,16 @@ export async function loadOrderForEdit(
   orderId: string,
   expectedVersion: number,
 ): Promise<Order> {
+  const order = await loadOrder(orders, orderId);
+  if (order.version !== expectedVersion)
+    throw new OrderRuleError('VERSION_CONFLICT');
+  return order;
+}
+
+export async function loadOrder(
+  orders: IOrderRepository,
+  orderId: string,
+): Promise<Order> {
   let order: Order | null;
   try {
     order = await orders.findById(orderId);
@@ -63,8 +73,6 @@ export async function loadOrderForEdit(
     });
   }
   if (order === null) throw new OrderApplicationError('ORDER_NOT_FOUND');
-  if (order.version !== expectedVersion)
-    throw new OrderRuleError('VERSION_CONFLICT');
   return order;
 }
 
@@ -111,7 +119,7 @@ export async function saveEditedOrder(
   } catch (error) {
     if (error instanceof OrderRuleError && error.code === 'VERSION_CONFLICT')
       throw error;
-    // Never retry an item mutation automatically after an unresolved commit.
+    // Never retry a mutation automatically after an unresolved commit.
     throw new OrderApplicationError('DEPENDENCY_UNAVAILABLE', {
       orderId: order.id,
       dependency: 'order-repository',

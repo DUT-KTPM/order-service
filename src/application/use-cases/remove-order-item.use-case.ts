@@ -6,9 +6,9 @@ import { IUserGateway } from '../ports/user.gateway.interface';
 import {
   loadOrderForEdit,
   saveEditedOrder,
-  validateItemCommand,
+  validateOrderCommand,
   validateUuid,
-} from './order-item-helpers';
+} from './order-helpers';
 
 export class RemoveOrderItemUseCase {
   constructor(
@@ -20,7 +20,7 @@ export class RemoveOrderItemUseCase {
     input: RemoveOrderItemInput,
     actorId: string,
   ): Promise<OrderOutput> {
-    validateItemCommand(input.orderId, input.expectedVersion, actorId);
+    validateOrderCommand(input.orderId, input.expectedVersion, actorId);
     validateUuid(input.itemId, 'itemId');
     await requireActiveStaff(this.users, actorId);
     const order = await loadOrderForEdit(

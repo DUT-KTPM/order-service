@@ -10,10 +10,10 @@ import {
   loadAvailableProduct,
   loadOrderForEdit,
   saveEditedOrder,
-  validateItemCommand,
+  validateOrderCommand,
   validateItemQuantity,
   validateUuid,
-} from './order-item-helpers';
+} from './order-helpers';
 
 export class UpdateOrderItemQuantityUseCase {
   constructor(
@@ -26,7 +26,7 @@ export class UpdateOrderItemQuantityUseCase {
     input: UpdateOrderItemQuantityInput,
     actorId: string,
   ): Promise<OrderOutput> {
-    validateItemCommand(input.orderId, input.expectedVersion, actorId);
+    validateOrderCommand(input.orderId, input.expectedVersion, actorId);
     validateUuid(input.itemId, 'itemId');
     validateItemQuantity(input.quantity);
     await requireActiveStaff(this.users, actorId);
