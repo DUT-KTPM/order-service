@@ -1,5 +1,3 @@
-import { Order } from '../../domain/entities/order';
-import { OrderRuleError } from '../../domain/errors/order-errors';
 import { IOrderRepository } from '../../domain/repositories/order.repository.interface';
 import { requireBillingCaller } from '../authorization/require-billing-caller';
 import { PrepareCheckoutInput } from '../dto/prepare-checkout.input';
@@ -7,7 +5,7 @@ import {
   PrepareCheckoutOutput,
   toPrepareCheckoutOutput,
 } from '../dto/prepare-checkout.output';
-import { OrderApplicationError } from '../errors/order-application.error';
+import { saveCheckoutOrder } from './checkout-helpers';
 import {
   loadOrder,
   validateExpectedVersion,
@@ -33,20 +31,7 @@ export class PrepareCheckoutUseCase {
     // Domain has verified OPEN and the same held key, before comparing an old preview version.
     if (alreadyLocked) return toPrepareCheckoutOutput(order);
 
-    let saved: Order;
-    try {
-      saved = await this.orders.save(order, input.expectedVersion);
-    } catch (error) {
-      if (error instanceof OrderRuleError && error.code === 'VERSION_CONFLICT')
-        throw error;
-      // A failed response may hide a committed lock. Never infer an unlock or retry the write.
-      throw new OrderApplicationError('DEPENDENCY_UNAVAILABLE', {
-        orderId: order.id,
-        checkoutId: order.checkoutId,
-        dependency: 'order-repository',
-        manualReconciliationRequired: true,
-      });
-    }
+    const saved = await saveCheckoutOrder(this.orders, order, input.checkoutId);
     return toPrepareCheckoutOutput(saved);
   }
 }

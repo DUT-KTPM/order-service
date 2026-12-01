@@ -1,5 +1,7 @@
 import { GetInternalOrderUseCase } from '../../src/application/use-cases/get-internal-order.use-case';
 import { PrepareCheckoutUseCase } from '../../src/application/use-cases/prepare-checkout.use-case';
+import { MarkOrderPaidUseCase } from '../../src/application/use-cases/mark-order-paid.use-case';
+import { AbortCheckoutUseCase } from '../../src/application/use-cases/abort-checkout.use-case';
 import { toInternalOrderOutput } from '../../src/application/dto/internal-order.output';
 import { Order, OrderProperties } from '../../src/domain/entities/order';
 import { OrderItem } from '../../src/domain/entities/order-item';
@@ -92,6 +94,8 @@ function setup(order = initial()) {
     },
     get: new GetInternalOrderUseCase(orders),
     prepare: new PrepareCheckoutUseCase(orders),
+    mark: new MarkOrderPaidUseCase(orders),
+    abort: new AbortCheckoutUseCase(orders),
   };
 }
 
@@ -339,4 +343,261 @@ describe('Internal order read and prepare checkout Application use cases', () =>
       expect(ctx.orders.save).not.toHaveBeenCalled();
     },
   );
+});
+
+describe('Application mark-paid and abort checkout', () => {
+  const command = { orderId: ids.order, checkoutId: ids.checkout };
+  const operations = ['mark', 'abort'] as const;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(preparedAt);
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it('completes prepare then mark-paid using the loaded version, retaining the key and recorded lines', async () => {
+    const ctx = setup();
+    const prepared = await ctx.prepare.execute(input, 'billing');
+    const before = ctx.persisted();
+    const result = await ctx.mark.execute(command, 'billing');
+    expect(prepared.version).toBe(6);
+    expect(result).toEqual({
+      orderId: ids.order,
+      status: OrderStatus.PAID,
+      version: 7,
+      closedAt: preparedAt.toISOString(),
+    });
+    expect(ctx.orders.save).toHaveBeenLastCalledWith(expect.any(Order), 6);
+    expect(ctx.persisted()).toMatchObject({
+      status: OrderStatus.PAID,
+      checkoutId: ids.checkout,
+      isCheckingOut: false,
+      closedAt: preparedAt.toISOString(),
+      items: before.items,
+      totalAmount: before.totalAmount,
+      staffId: ids.staff,
+    });
+    const paid = ctx.persisted();
+    jest.setSystemTime(new Date('2026-12-02T01:00:00Z'));
+    await expect(
+      ctx.mark.execute(
+        { ...command, checkoutId: ids.checkout.toUpperCase() },
+        'billing',
+      ),
+    ).resolves.toEqual(result);
+    expect(ctx.orders.save).toHaveBeenCalledTimes(2); // prepare + first mark only
+    expect(ctx.persisted()).toEqual(paid);
+  });
+
+  it('aborts a prepared lock, stays OPEN, and replay reports aborted=false without another write', async () => {
+    const ctx = setup();
+    await ctx.prepare.execute(input, 'billing');
+    const before = ctx.persisted();
+    const result = await ctx.abort.execute(
+      { ...command, checkoutId: ids.checkout.toUpperCase() },
+      'billing',
+    );
+    expect(result).toEqual({
+      orderId: ids.order,
+      aborted: true,
+      version: 7,
+      isCheckingOut: false,
+    });
+    expect(ctx.orders.save).toHaveBeenLastCalledWith(expect.any(Order), 6);
+    expect(ctx.persisted()).toMatchObject({
+      status: OrderStatus.OPEN,
+      checkoutId: null,
+      closedAt: null,
+      items: before.items,
+      totalAmount: before.totalAmount,
+    });
+    const aborted = ctx.persisted();
+    jest.setSystemTime(new Date('2026-12-02T01:00:00Z'));
+    await expect(ctx.abort.execute(command, 'billing')).resolves.toEqual({
+      ...result,
+      aborted: false,
+    });
+    expect(ctx.orders.save).toHaveBeenCalledTimes(2);
+    expect(ctx.persisted()).toEqual(aborted);
+  });
+
+  it('treats an already unlocked OPEN order as a no-op even when a different key is supplied', async () => {
+    const ctx = setup();
+    const before = ctx.persisted();
+    await expect(
+      ctx.abort.execute(
+        { ...command, checkoutId: ids.otherCheckout },
+        'billing',
+      ),
+    ).resolves.toEqual({
+      orderId: ids.order,
+      aborted: false,
+      version: 5,
+      isCheckingOut: false,
+    });
+    expect(ctx.orders.save).not.toHaveBeenCalled();
+    expect(ctx.persisted()).toEqual(before);
+  });
+
+  it.each([
+    ['mark', initial(), 'INVALID_CHECKOUT_ID'],
+    [
+      'mark',
+      initial(OrderStatus.OPEN, ids.otherCheckout),
+      'INVALID_CHECKOUT_ID',
+    ],
+    ['mark', initial(OrderStatus.CANCELLED), 'INVALID_CHECKOUT_ID'],
+    [
+      'mark',
+      copy(initial(OrderStatus.PAID), { checkoutId: ids.otherCheckout }),
+      'INVALID_CHECKOUT_ID',
+    ],
+    [
+      'abort',
+      initial(OrderStatus.OPEN, ids.otherCheckout),
+      'INVALID_CHECKOUT_ID',
+    ],
+    ['abort', initial(OrderStatus.PAID), 'ORDER_ALREADY_PAID'],
+    ['abort', initial(OrderStatus.CANCELLED), 'ORDER_ALREADY_CANCELLED'],
+  ] as const)(
+    '%s rejects an incompatible state/key without changing storage',
+    async (operation, order, code) => {
+      const ctx = setup(order);
+      const before = ctx.persisted();
+      await expect(
+        ctx[operation].execute(command, 'billing'),
+      ).rejects.toMatchObject({ code });
+      expect(ctx.orders.save).not.toHaveBeenCalled();
+      expect(ctx.persisted()).toEqual(before);
+    },
+  );
+
+  describe.each(operations)('%s boundaries and failures', (operation) => {
+    it.each(['order', 'menu', 'STAFF', '', 'Billing'])(
+      'rejects caller %j before reading the order',
+      async (caller) => {
+        const ctx = setup(initial(OrderStatus.OPEN, ids.checkout));
+        await expect(
+          ctx[operation].execute(command, caller),
+        ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+        expect(ctx.orders.findById).not.toHaveBeenCalled();
+        expect(ctx.orders.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([{ orderId: 'invalid' }, { checkoutId: 'invalid' }])(
+      'validates input %j before reading',
+      async (invalid) => {
+        const ctx = setup(initial(OrderStatus.OPEN, ids.checkout));
+        await expect(
+          ctx[operation].execute({ ...command, ...invalid }, 'billing'),
+        ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+        expect(ctx.orders.findById).not.toHaveBeenCalled();
+        expect(ctx.orders.save).not.toHaveBeenCalled();
+      },
+    );
+
+    it('handles missing/read-failed orders without saving', async () => {
+      const ctx = setup();
+      ctx.orders.findById
+        .mockResolvedValueOnce(null)
+        .mockRejectedValueOnce(new Error('private SQL detail'));
+      await expect(
+        ctx[operation].execute(command, 'billing'),
+      ).rejects.toMatchObject({ code: 'ORDER_NOT_FOUND' });
+      await expect(
+        ctx[operation].execute(command, 'billing'),
+      ).rejects.toMatchObject({
+        code: 'DEPENDENCY_UNAVAILABLE',
+        details: { dependency: 'order-repository' },
+      });
+      expect(ctx.orders.save).not.toHaveBeenCalled();
+    });
+
+    it('uses the currently loaded version for CAS, independently of the original preview', async () => {
+      const ctx = setup(
+        copy(initial(OrderStatus.OPEN, ids.checkout), { version: 9 }),
+      );
+      await expect(
+        ctx[operation].execute(command, 'billing'),
+      ).resolves.toMatchObject({ version: 10 });
+      expect(ctx.orders.save).toHaveBeenCalledWith(expect.any(Order), 9);
+    });
+
+    it('waits for save confirmation before returning success', async () => {
+      const ctx = setup(initial(OrderStatus.OPEN, ids.checkout));
+      let releaseSave!: () => void;
+      let enteredSave!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      });
+      const entered = new Promise<void>((resolve) => {
+        enteredSave = resolve;
+      });
+      ctx.orders.save.mockImplementationOnce(async (order) => {
+        enteredSave();
+        await gate;
+        return copy(order, { version: 6 });
+      });
+      let completed = false;
+      const attempt = ctx[operation]
+        .execute(command, 'billing')
+        .then((result) => {
+          completed = true;
+          return result;
+        });
+      await entered;
+      expect(completed).toBe(false);
+      releaseSave();
+      await expect(attempt).resolves.toMatchObject({ version: 6 });
+    });
+
+    it('preserves a CAS conflict and does not automatically retry or change stored state', async () => {
+      const ctx = setup(initial(OrderStatus.OPEN, ids.checkout));
+      const before = ctx.persisted();
+      ctx.orders.save.mockRejectedValue(new OrderRuleError('VERSION_CONFLICT'));
+      await expect(
+        ctx[operation].execute(command, 'billing'),
+      ).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+      expect(ctx.orders.findById).toHaveBeenCalledTimes(1);
+      expect(ctx.orders.save).toHaveBeenCalledTimes(1);
+      expect(ctx.persisted()).toEqual(before);
+    });
+
+    it.each([false, true])(
+      'reports an ambiguous save (committed=%s); explicit retry reads persisted outcome',
+      async (committed) => {
+        const ctx = setup(initial(OrderStatus.OPEN, ids.checkout));
+        ctx.orders.save.mockImplementationOnce((order) => {
+          if (committed) ctx.replaceStored(copy(order, { version: 6 }));
+          return Promise.reject(new Error('private commit response failure'));
+        });
+        await expect(
+          ctx[operation].execute(command, 'billing'),
+        ).rejects.toMatchObject({
+          code: 'DEPENDENCY_UNAVAILABLE',
+          message: 'A required dependency is unavailable',
+          details: {
+            orderId: ids.order,
+            checkoutId: ids.checkout,
+            dependency: 'order-repository',
+            manualReconciliationRequired: true,
+          },
+        });
+        expect(ctx.orders.save).toHaveBeenCalledTimes(1);
+        expect(ctx.orders.findById).toHaveBeenCalledTimes(1);
+        if (!committed)
+          expect(ctx.persisted()).toMatchObject({
+            status: OrderStatus.OPEN,
+            checkoutId: ids.checkout,
+            version: 5,
+          });
+        const replay = await ctx[operation].execute(command, 'billing');
+        expect(replay.version).toBe(6);
+        if (operation === 'abort')
+          expect(replay).toMatchObject({ aborted: !committed });
+        else expect(replay).toMatchObject({ status: OrderStatus.PAID });
+        expect(ctx.orders.save).toHaveBeenCalledTimes(committed ? 1 : 2);
+      },
+    );
+  });
 });

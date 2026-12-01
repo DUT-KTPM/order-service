@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d part 1 adds internal order read and prepare-checkout use cases. Internal mark-paid/abort use cases, business APIs, repository/HTTP adapters, schema and migrations are not implemented yet.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Business APIs, repository/HTTP adapters, schema and migrations are not implemented yet.
 
 ## Install and run
 
@@ -31,12 +31,12 @@ npm run format:check
 npm test
 ```
 
-Tests cover Domain and Application create/item/query/cancel/internal-read/prepare operations with fake dependencies, including current authorization, stable-ID replay, Menu snapshots/price checks, version conflicts and failure handling; configuration boundaries; the integrated HTTP pipeline; and DB-free health/Swagger. See [test/README.md](test/README.md).
+Tests cover Domain and Application create/item/query/cancel and all internal checkout operations with fake dependencies, including current authorization, stable-ID replay, Menu snapshots/price checks, version conflicts and failure handling; configuration boundaries; the integrated HTTP pipeline; and DB-free health/Swagger. See [test/README.md](test/README.md).
 
 ## Architecture
 
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
-- `src/application`: create/add/update/remove/query/cancel/internal-read/prepare use cases, plain input/output, User/Table/Menu/ID generator ports, shared authorization and typed errors; internal mark-paid/abort use cases remain unimplemented.
+- `src/application`: all 12 planned use cases (create, item operations, queries, cancel and internal read/prepare/mark-paid/abort), plain inputs/outputs, User/Table/Menu/ID generator ports, shared authorization and typed errors.
 - `src/infrastructure`: config; persistence entities/mappers/repositories/migrations and external gateways/DTOs remain empty.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
@@ -135,6 +135,16 @@ When the same key already holds the OPEN order, Domain accepts replay before com
 
 Fake-repository tests cover snapshot isolation, caller restrictions, save-before-response, persisted version, stale-version same-key replay, different-key/state/empty/version conflicts, CAS rejection and unknown save outcomes both before and after simulated commit. These tests model repository behavior; real DB CAS, concurrent requests, HTTP authentication and service integration remain unverified. No schema/migrations or mark-paid/abort Application use cases are added in this slice.
 
+## Application slice 5d part 2: Mark paid and abort checkout
+
+MarkOrderPaidUseCase accepts orderId/checkoutId and a verified Billing caller identity. Billing must have committed its invoice first; Order cannot verify or access Billing storage. The use case loads the aggregate, calls Order.markAsPaid, saves changed state using the loaded version/CAS and returns orderId/status=PAID/version/closedAt from the saved aggregate. It retains checkoutId and recorded lines. PAID with the same key (case-insensitive UUID) returns the stored result without another save or version/timestamp change; another key is rejected by Domain. Mark-paid does not release a table: Billing coordinates that next step.
+
+AbortCheckoutUseCase accepts the same identifiers and Billing caller identity. Billing must establish safe compensation before calling: no invoice exists and no insert/commit/competing request remains unresolved. A timeout alone is insufficient. Order.abortCheckout enforces OPEN and matching held key. A changed abort clears the lock, stays OPEN, saves through CAS and returns aborted=true with the saved version. Already unlocked OPEN returns aborted=false without saving or changing timestamps/version, including explicit replay after a prior abort. PAID/CANCELLED reject abort; another held key cannot be cleared. There is no abort ledger or protection against every delayed request.
+
+Both operations use the currently loaded persistence version rather than the old preview version; prepare already checked that preview. The shared saveCheckoutOrder helper is used by prepare/mark-paid/abort. It waits for save confirmation, preserves VERSION_CONFLICT without automatic retry, and reports ambiguous outcomes as DEPENDENCY_UNAVAILABLE with orderId/checkoutId/manualReconciliationRequired=true. Abort error details retain the request checkoutId even after clearing the in-memory lock. An explicit later request rereads stored state; no background recovery or inferred rollback is added. Order does not assert paymentRecorded because it cannot inspect invoices; Billing must report known invoice commit and reconciliation details to the client when downstream work fails.
+
+Application is now complete against the planned Order use cases: create; add/update/remove item; detail/active/history reads; cancel; internal read/prepare/mark-paid/abort. Domain and Application remain framework/ORM independent. Fake tests cover all checkout branches including loaded-version CAS, state/key guards, no-op timestamps, save-before-response and failed/ambiguous saves with explicit replay. They do not prove real SQL transactions/concurrency, service authentication or Order/Billing/Table HTTP integration. The next phase is persistence; AppModule/Swagger still expose only technical health.
+
 ## Database configuration
 
 This service owns one independent Neon Project and its default **neondb**; each other service has its own project/credentials even though the database name is identical. Set DATABASE_ENABLED=true and a local DATABASE_URL only when intentionally checking your owned project. Neon requires TLS; configuration verifies certificates and rejects non-TLS URLs. synchronize and migrationsRun are always false. No schema creation occurs. DIRECT_DATABASE_URL is the non-pooler URL to the same owned project/neondb, reserved for future explicit migrations; createMigrationOptions only builds options, it does not run migrations. There is no migration CLI/script or migration yet.
@@ -154,4 +164,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Implementation follows the incremental sequence in AGENTS.md. Domain and Application slices 5a–5c (Create Order, item operations, public queries and cancellation) are implemented. Application slice 5d part 1 implements internal read and prepare; next are internal mark-paid/abort use cases. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. Domain and Application slices 5a–5c (Create Order, item operations, public queries and cancellation) are implemented. Application slice 5d completes internal checkout. The planned Application layer is complete; next is persistence. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
