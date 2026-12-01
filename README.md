@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Internal-checkout use cases, business APIs, repository/HTTP adapters, schema and migrations are not implemented yet.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d part 1 adds internal order read and prepare-checkout use cases. Internal mark-paid/abort use cases, business APIs, repository/HTTP adapters, schema and migrations are not implemented yet.
 
 ## Install and run
 
@@ -31,12 +31,12 @@ npm run format:check
 npm test
 ```
 
-Tests cover Domain and Application create/item/query/cancel operations with fake dependencies, including current authorization, stable-ID replay, Menu snapshots/price checks, version conflicts and failure handling; configuration boundaries; the integrated HTTP pipeline; and DB-free health/Swagger. See [test/README.md](test/README.md).
+Tests cover Domain and Application create/item/query/cancel/internal-read/prepare operations with fake dependencies, including current authorization, stable-ID replay, Menu snapshots/price checks, version conflicts and failure handling; configuration boundaries; the integrated HTTP pipeline; and DB-free health/Swagger. See [test/README.md](test/README.md).
 
 ## Architecture
 
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
-- `src/application`: create/add/update/remove/query/cancel use cases, plain input/output, User/Table/Menu/ID generator ports, shared authorization and typed errors; internal-checkout use cases remain unimplemented.
+- `src/application`: create/add/update/remove/query/cancel/internal-read/prepare use cases, plain input/output, User/Table/Menu/ID generator ports, shared authorization and typed errors; internal mark-paid/abort use cases remain unimplemented.
 - `src/infrastructure`: config; persistence entities/mappers/repositories/migrations and external gateways/DTOs remain empty.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
@@ -123,6 +123,18 @@ Already CANCELLED is handled before comparing the old version: return current sn
 
 Tests verify authorization before order reads, pagination/filter delegation, missing detail versus absent active order, terminal snapshots, cancellation ordering, unchanged replay, state/lock/version rejection, CAS conflict, ambiguous save and Table failure followed by explicit retry. Fake repositories model detached saves/version increments; they do not prove real SQL constraints, sorting/pagination, concurrent CAS or atomic release. Controllers, DI, JWT verification, HTTP gateways and database adapters are still future work. These use cases are not registered in AppModule/Swagger yet.
 
+## Application slice 5d part 1: Internal read and prepare checkout
+
+GetInternalOrderUseCase validates the order UUID, reads through IOrderRepository and returns the current snapshot for Billing, including checkoutId (null when unlocked). OPEN, PAID and CANCELLED can be read; the use case does not decide whether Billing should create an invoice. Public OrderOutput still omits checkoutId. All outputs contain plain values, recorded item prices/names and ISO timestamps, without mutable Domain objects.
+
+Both use cases accept a separately supplied caller identity and require exactly billing. This is a caller allowlist, not credential verification: the future internal HTTP guard must verify X-Service-Name/X-Service-Token before supplying that identity. Never pass a raw request header as an authenticated caller. No User/Menu/Table calls are needed here; Billing is responsible for the Staff payment flow. Controllers, service-token authentication and runtime DI remain the API step. AppModule and Swagger still expose health only.
+
+PrepareCheckoutUseCase validates UUIDs and expectedVersion bounds, loads a detached aggregate, and calls Order.prepareCheckout. Domain checks OPEN, matching key, checkout conflicts, preview-version equality and nonempty items. For a new lock, save(order, expectedVersion) must confirm the persisted CAS update before returning a prepared snapshot. The result uses the saved version and includes only orderId/tableId/checkoutId/status/version, recorded productName/unitPrice/quantity lines and totalAmount, as designed for Billing.
+
+When the same key already holds the OPEN order, Domain accepts replay before comparing the old preview version. Application skips save and returns the stored snapshot, preserving version/timestamps. Input shape validation still rejects malformed UUIDs or out-of-range versions. A different key conflicts; terminal orders cannot prepare. CAS conflict is returned directly, without automatic reread/write retry. An ambiguous save reports DEPENDENCY_UNAVAILABLE with orderId, checkoutId and manualReconciliationRequired=true; it never triggers unlock/abort. A later explicit retry reads the current persisted outcome. Prepare does not create an invoice or mark the order PAID.
+
+Fake-repository tests cover snapshot isolation, caller restrictions, save-before-response, persisted version, stale-version same-key replay, different-key/state/empty/version conflicts, CAS rejection and unknown save outcomes both before and after simulated commit. These tests model repository behavior; real DB CAS, concurrent requests, HTTP authentication and service integration remain unverified. No schema/migrations or mark-paid/abort Application use cases are added in this slice.
+
 ## Database configuration
 
 This service owns one independent Neon Project and its default **neondb**; each other service has its own project/credentials even though the database name is identical. Set DATABASE_ENABLED=true and a local DATABASE_URL only when intentionally checking your owned project. Neon requires TLS; configuration verifies certificates and rejects non-TLS URLs. synchronize and migrationsRun are always false. No schema creation occurs. DIRECT_DATABASE_URL is the non-pooler URL to the same owned project/neondb, reserved for future explicit migrations; createMigrationOptions only builds options, it does not run migrations. There is no migration CLI/script or migration yet.
@@ -142,4 +154,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Implementation follows the incremental sequence in AGENTS.md. Domain and Application slices 5a–5c (Create Order, item operations, public queries and cancellation) are implemented. Next are internal checkout use cases. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. Domain and Application slices 5a–5c (Create Order, item operations, public queries and cancellation) are implemented. Application slice 5d part 1 implements internal read and prepare; next are internal mark-paid/abort use cases. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.

@@ -27,6 +27,10 @@ export function validateOrderCommand(
 ): void {
   validateUuid(orderId, 'orderId');
   validateUuid(actorId, 'actorId');
+  validateExpectedVersion(expectedVersion);
+}
+
+export function validateExpectedVersion(expectedVersion: number): void {
   if (
     !Number.isInteger(expectedVersion) ||
     expectedVersion < 1 ||
