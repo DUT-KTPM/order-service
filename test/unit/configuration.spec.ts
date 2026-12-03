@@ -1,4 +1,5 @@
 import { validateEnvironment } from '../../src/infrastructure/config/environment';
+import { createUserGatewayOptions } from '../../src/infrastructure/config/user-gateway.config';
 import {
   createDatabaseOptions,
   createMigrationOptions,
@@ -8,6 +9,32 @@ import { OrderOrmEntity } from '../../src/infrastructure/persistence/entities/or
 import { CreateOrderTables1796256000000 } from '../../src/infrastructure/persistence/migrations/1796256000000-create-order-tables';
 
 describe('configuration boundaries', () => {
+  it('requires an HTTP origin and a valid token for the User gateway', () => {
+    expect(
+      createUserGatewayOptions('http://user-service:3001/', 'test-token'),
+    ).toEqual({
+      origin: 'http://user-service:3001',
+      serviceToken: 'test-token',
+      timeoutMs: 2000,
+    });
+    for (const url of [
+      'file:///tmp/user',
+      'https://user:private@example.invalid',
+      'https://example.invalid/internal',
+      'https://example.invalid/?query=value',
+    ]) {
+      expect(() => createUserGatewayOptions(url, 'test-token')).toThrow(
+        'USER_SERVICE_URL must be an HTTP(S) origin',
+      );
+    }
+    for (const token of [undefined, '', 'test token', 'test-token\r\n']) {
+      expect(() =>
+        createUserGatewayOptions('http://user-service:3001', token),
+      ).toThrow(
+        'ORDER_SERVICE_TOKEN must be a nonempty service token without whitespace',
+      );
+    }
+  });
   it('defaults to DB-free health without connection credentials', () => {
     expect(validateEnvironment({})).toMatchObject({
       PORT: 3004,

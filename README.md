@@ -37,7 +37,7 @@ Tests cover Domain and Application create/item/query/cancel and all internal che
 
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
 - `src/application`: all 12 planned use cases (create, item operations, queries, cancel and internal read/prepare/mark-paid/abort), plain inputs/outputs, User/Table/Menu/ID generator ports, shared authorization and typed errors.
-- `src/infrastructure`: configuration, Order persistence entities, mapper, initial migration and Order repository. External gateways/DTOs are future steps.
+- `src/infrastructure`: configuration, Order persistence entities, mapper, initial migration, Order repository and the outbound User gateway.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
 - `test/unit`, `test/integration`, `test/e2e`: separate Jest projects.
@@ -172,6 +172,12 @@ History uses the same optional table/status filters for the count and page. It s
 `save(order, null)` inserts a new order. With a numeric expected version, the repository updates the order using both its ID and that version in the SQL condition. The same update increments the stored version. An affected-row count of zero results in `VERSION_CONFLICT`, before any item write. Application handles no-op requests before calling `save`.
 
 Once the order update succeeds, the repository replaces only that order's item rows with the aggregate's current snapshot, preserving line IDs, recorded names and prices. All work uses the same transaction manager, including the final read of the saved aggregate. An item error rolls back the parent update, version change and item operations. Duplicate order ID and duplicate OPEN order per table are translated from their specific PostgreSQL constraints. Unit tests exercise the repository flow with a fake transaction manager. Slice 6e tests PostgreSQL rollback and concurrent writes on a disposable local database. See [test/README.md](test/README.md).
+
+## API slice 7a: User auth-status gateway
+
+`HttpUserGateway` implements `IUserGateway` and calls `GET /internal/users/{id}/auth-status` on User Service. Its configuration factory accepts the `USER_SERVICE_URL` HTTP(S) origin and the `ORDER_SERVICE_TOKEN` credential that User expects for the caller `order`. Set these locally or through deployment environment variables. The adapter sends `X-Service-Name: order` and `X-Service-Token`, with a two-second timeout for headers and response body. It rejects redirects and makes one request per call.
+
+A valid response must contain the requested ID and a supported role and status. Only the contract's HTTP 404 with `USER_NOT_FOUND` maps to null. Other response or transport failures cause the Application authorization helper to return `DEPENDENCY_UNAVAILABLE`. Application separately handles missing accounts, locked accounts and role permissions. Local HTTP tests use a stub server. The adapter and configuration factory are ready for the public API wiring in slice 7b.
 
 ## Container
 
