@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Persistence slices 6a–6b add ORM mapping and the initial migration. Business APIs and repository/HTTP adapters are future work.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Persistence slices 6a–6c add ORM mapping, the initial migration and order repository reads. Repository writes, business APIs and HTTP adapters are future work.
 
 ## Install and run
 
@@ -37,7 +37,7 @@ Tests cover Domain and Application create/item/query/cancel and all internal che
 
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
 - `src/application`: all 12 planned use cases (create, item operations, queries, cancel and internal read/prepare/mark-paid/abort), plain inputs/outputs, User/Table/Menu/ID generator ports, shared authorization and typed errors.
-- `src/infrastructure`: configuration, Order persistence entities, mapper and initial migration. Repository implementations and external gateways/DTOs are future steps.
+- `src/infrastructure`: configuration, Order persistence entities, mapper, initial migration and read methods. Repository writes and external gateways/DTOs are future steps.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
 - `test/unit`, `test/integration`, `test/e2e`: separate Jest projects.
@@ -160,6 +160,12 @@ Slice 6b adds CreateOrderTables1796256000000. Its up method creates orders, orde
 After the target database has been reviewed, run npm run migration:run from the service root. The command builds the service, then runs the compiled migration entry point. Supply DIRECT_DATABASE_URL through the process environment or a local .env file. It must use the direct endpoint for the same owned project and database. The command uses a separate DataSource and explicitly applies pending migrations in one transaction. TypeORM records applied migrations in its migration history table. Run a single migration process per database.
 
 The .env.example file contains placeholders only. Keep real URLs local and out of logs. The migration is ready for an approved database run. Live migration and PostgreSQL constraint checks remain part of persistence verification.
+
+## Persistence slice 6c
+
+`TypeOrmOrderRepository` reads one order by ID or looks up the OPEN order for a table, including an order locked for checkout. A left join loads all item rows and preserves empty orders. Missing orders return null. Results pass through `OrderMapper.toDomain`.
+
+History uses the same optional table/status filters for the count and page. It sorts parent orders by `createdAt DESC, id DESC`, then applies offset `(page - 1) * limit` and limit. It fetches item rows for the page in one batch and groups them by order ID. A short PostgreSQL REPEATABLE READ transaction keeps the count, page and items on the same snapshot within that call. An out-of-range page returns an empty list with the filtered total. The repository currently exposes the three read methods. The save path and use-case wiring follow later.
 
 ## Container
 
