@@ -1,10 +1,10 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Persistence slices 6a–6d add ORM mapping, the initial migration and Order repository reads and writes. Slice 6e verifies rollback and concurrent writes with PostgreSQL. Business APIs and HTTP adapters follow later.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Persistence slices 6a–6d add ORM mapping, the initial migration and Order repository reads and writes. Slice 6e verifies rollback and concurrent writes with PostgreSQL. API slices 7a–7b add the User HTTP gateway, JWT verification and three public order reads.
 
 ## Install and run
 
-Use Node.js **24.21.0 LTS** and npm **11.19.0** (see .nvmrc/.node-version/package.json). All five services pin the same dependencies and retain package-lock.json.
+Use Node.js **24.21.0 LTS** and npm **11.19.0** (see .nvmrc/.node-version/package.json). This service pins its dependencies and retains package-lock.json.
 
 ```sh
 npm install
@@ -20,7 +20,7 @@ npm run start:prod
 curl http://localhost:3004/health
 ```
 
-Health response: `{"data":{"status":"ok","service":"order-service"}}`. This is process liveness only, not DB readiness. Swagger UI: [localhost:3004/docs](http://localhost:3004/docs); JSON: /docs-json. Runtime Swagger contains only health. Official future business APIs remain in [the contract snapshot](docs/reference/docs/api-doc/README.md). No global /api prefix is added to health.
+Health response: `{"data":{"status":"ok","service":"order-service"}}`. This is process liveness only, not DB readiness. Swagger UI: [localhost:3004/docs](http://localhost:3004/docs); JSON: /docs-json. Runtime Swagger documents health in DB-free mode and adds the Order read endpoints when the database is enabled. The full API contract is in [the contract snapshot](docs/reference/docs/api-doc/README.md). No global /api prefix is added to health.
 
 ## Verify
 
@@ -38,7 +38,7 @@ Tests cover Domain and Application create/item/query/cancel and all internal che
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
 - `src/application`: all 12 planned use cases (create, item operations, queries, cancel and internal read/prepare/mark-paid/abort), plain inputs/outputs, User/Table/Menu/ID generator ports, shared authorization and typed errors.
 - `src/infrastructure`: configuration, Order persistence entities, mapper, initial migration, Order repository and the outbound User gateway.
-- `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
+- `src/presentation`: health and public read controllers, HTTP DTOs, JWT guard, actor decorator and global exception filter.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
 - `test/unit`, `test/integration`, `test/e2e`: separate Jest projects.
 
@@ -111,7 +111,7 @@ Update quantity is absolute. Increases require an available Menu product at the 
 
 Changed operations call save(order, expectedVersion) and map the returned persisted aggregate to OrderOutput. Repository reads must return detached aggregates; mutations in a failed attempt must not alter stored data. Infrastructure must implement atomic Order/items CAS and return the updated version. Known VERSION_CONFLICT is preserved; unknown save outcomes are reported for reconciliation, never automatically retried. Helper functions share validation/load/save/Menu checks without adding a generic repository or service framework. Wire DTOs and runtime adapters are still Infrastructure work.
 
-Tests use a fake detached store that increments version on successful writes. They verify call/branch behavior, historical prices, no-op/decrease/remove independence from Menu, authorization, terminal/lock restrictions, overflow and failed save handling. They do not prove real SQL constraints, concurrent CAS, HTTP integration or distributed recovery. AppModule/Swagger still expose only technical health.
+Tests use a fake detached store that increments version on successful writes. They verify call/branch behavior, historical prices, no-op/decrease/remove independence from Menu, authorization, terminal/lock restrictions, overflow and failed save handling. They do not prove real SQL constraints, concurrent CAS, HTTP integration or distributed recovery. These mutation use cases are reserved for the write API slice.
 
 ## Application slice 5c: Queries and cancellation
 
@@ -127,7 +127,7 @@ Tests verify authorization before order reads, pagination/filter delegation, mis
 
 GetInternalOrderUseCase validates the order UUID, reads through IOrderRepository and returns the current snapshot for Billing, including checkoutId (null when unlocked). OPEN, PAID and CANCELLED can be read; the use case does not decide whether Billing should create an invoice. Public OrderOutput still omits checkoutId. All outputs contain plain values, recorded item prices/names and ISO timestamps, without mutable Domain objects.
 
-Both use cases accept a separately supplied caller identity and require exactly billing. This is a caller allowlist, not credential verification: the future internal HTTP guard must verify X-Service-Name/X-Service-Token before supplying that identity. Never pass a raw request header as an authenticated caller. No User/Menu/Table calls are needed here; Billing is responsible for the Staff payment flow. Controllers, service-token authentication and runtime DI remain the API step. AppModule and Swagger still expose health only.
+Both use cases accept a separately supplied caller identity and require exactly billing. This is a caller allowlist, not credential verification: the future internal HTTP guard must verify X-Service-Name/X-Service-Token before supplying that identity. Never pass a raw request header as an authenticated caller. No User/Menu/Table calls are needed here; Billing is responsible for the Staff payment flow. Billing controllers and service-token authentication are planned for slice 7e.
 
 PrepareCheckoutUseCase validates UUIDs and expectedVersion bounds, loads a detached aggregate, and calls Order.prepareCheckout. Domain checks OPEN, matching key, checkout conflicts, preview-version equality and nonempty items. For a new lock, save(order, expectedVersion) must confirm the persisted CAS update before returning a prepared snapshot. The result uses the saved version and includes only orderId/tableId/checkoutId/status/version, recorded productName/unitPrice/quantity lines and totalAmount, as designed for Billing.
 
@@ -143,7 +143,7 @@ AbortCheckoutUseCase accepts the same identifiers and Billing caller identity. B
 
 Both operations use the currently loaded persistence version rather than the old preview version; prepare already checked that preview. The shared saveCheckoutOrder helper is used by prepare/mark-paid/abort. It waits for save confirmation, preserves VERSION_CONFLICT without automatic retry, and reports ambiguous outcomes as DEPENDENCY_UNAVAILABLE with orderId/checkoutId/manualReconciliationRequired=true. Abort error details retain the request checkoutId even after clearing the in-memory lock. An explicit later request rereads stored state; no background recovery or inferred rollback is added. Order does not assert paymentRecorded because it cannot inspect invoices; Billing must report known invoice commit and reconciliation details to the client when downstream work fails.
 
-Application is now complete against the planned Order use cases: create; add/update/remove item; detail/active/history reads; cancel; internal read/prepare/mark-paid/abort. Domain and Application remain framework/ORM independent. Fake tests cover all checkout branches including loaded-version CAS, state/key guards, no-op timestamps, save-before-response and failed/ambiguous saves with explicit replay. They do not prove real SQL transactions/concurrency, service authentication or Order/Billing/Table HTTP integration. The next phase is persistence; AppModule/Swagger still expose only technical health.
+Application is now complete against the planned Order use cases: create; add/update/remove item; detail/active/history reads; cancel; internal read/prepare/mark-paid/abort. Domain and Application remain framework/ORM independent. Fake tests cover all checkout branches including loaded-version CAS, state/key guards, no-op timestamps, save-before-response and failed/ambiguous saves with explicit replay. They do not prove real SQL transactions/concurrency, service authentication or Order/Billing/Table HTTP integration. Billing checkout use cases are wired to HTTP in slice 7e.
 
 ## Persistence slice 6a
 
@@ -177,7 +177,15 @@ Once the order update succeeds, the repository replaces only that order's item r
 
 `HttpUserGateway` implements `IUserGateway` and calls `GET /internal/users/{id}/auth-status` on User Service. Its configuration factory accepts the `USER_SERVICE_URL` HTTP(S) origin and the `ORDER_SERVICE_TOKEN` credential that User expects for the caller `order`. Set these locally or through deployment environment variables. The adapter sends `X-Service-Name: order` and `X-Service-Token`, with a two-second timeout for headers and response body. It rejects redirects and makes one request per call.
 
-A valid response must contain the requested ID and a supported role and status. Only the contract's HTTP 404 with `USER_NOT_FOUND` maps to null. Other response or transport failures cause the Application authorization helper to return `DEPENDENCY_UNAVAILABLE`. Application separately handles missing accounts, locked accounts and role permissions. Local HTTP tests use a stub server. The adapter and configuration factory are ready for the public API wiring in slice 7b.
+A valid response must contain the requested ID and a supported role and status. Only the contract's HTTP 404 with `USER_NOT_FOUND` maps to null. Other response or transport failures cause the Application authorization helper to return `DEPENDENCY_UNAVAILABLE`. Application separately handles missing accounts, locked accounts and role permissions. Local HTTP tests use a stub server. Slice 7b injects this adapter into the public Order read use cases.
+
+## API slice 7b: JWT and public Order reads
+
+With DATABASE_ENABLED=true, configure DATABASE_URL, USER_SERVICE_URL, ORDER_SERVICE_TOKEN and JWT_PUBLIC_KEY before startup. The key is the User Service RSA public key in PEM format. A single-line value may use escaped newlines. DB-free mode still starts with just health and its Swagger route.
+
+GET /api/orders, GET /api/orders/active and GET /api/orders/:id require Authorization: Bearer. The guard verifies RS256, issuer csms-user-service, audience csms-api, expiry and the UUID subject. The current role and account status come from User auth-status on each read. The controller validates query/path DTOs and invokes the appropriate use case. The repository reads PostgreSQL and the controller returns { data } or { data, meta } for a list. No OPEN order for the table yields { data: null }; missing detail yields ORDER_NOT_FOUND.
+
+HTTP integration tests exercise the actual module registration, guards, DTOs, use cases and User HTTP adapter with test RSA keys, a User stub server and a fake repository. PostgreSQL behavior remains covered separately in the persistence suite.
 
 ## Container
 
@@ -192,4 +200,4 @@ The Dockerfile uses the same pinned Node version, separate build/runtime stages 
 
 [../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
 
-Implementation follows the incremental sequence in AGENTS.md. Domain and Application slices 5a–5c (Create Order, item operations, public queries and cancellation) are implemented. Application slice 5d completes internal checkout. The planned Application layer is complete; next is persistence. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.
+Implementation follows the incremental sequence in AGENTS.md. Domain and Application slices 5a–5c (Create Order, item operations, public queries and cancellation) are implemented. Application slice 5d completes internal checkout. Persistence and public reads are implemented. The next API slice adds the Menu and Table gateways. Preserve the approved MVP limits: no recovery infrastructure or distributed framework. No automatic commit or push.

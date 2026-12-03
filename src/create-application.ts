@@ -19,11 +19,12 @@ export function configureApplication(app: INestApplication): void {
   );
   app.useGlobalFilters(new GlobalExceptionFilter());
   const settings = new DocumentBuilder()
-    .setTitle(SERVICE_NAME + ' initialization')
+    .setTitle(SERVICE_NAME)
     .setDescription(
-      'Health scaffold only. Official business contracts: docs/reference/docs/api-doc/.',
+      'Implemented endpoints. Official API contracts: docs/reference/docs/api-doc/.',
     )
     .setVersion('0.1.0')
+    .addBearerAuth(undefined, 'bearerAuth')
     .build();
   SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, settings));
 }
