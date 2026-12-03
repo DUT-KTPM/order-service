@@ -1,7 +1,16 @@
-import { In, type DataSource, type EntityManager } from 'typeorm';
+import {
+  In,
+  QueryFailedError,
+  type DataSource,
+  type EntityManager,
+} from 'typeorm';
+import { Order } from '../../src/domain/entities/order';
 import { OrderStatus } from '../../src/domain/enums/order-status';
+import { OpenOrderConflictError } from '../../src/domain/errors/open-order-conflict.error';
+import { OrderIdentityConflictError } from '../../src/domain/errors/order-identity-conflict.error';
 import { OrderItemOrmEntity } from '../../src/infrastructure/persistence/entities/order-item.orm-entity';
 import { OrderOrmEntity } from '../../src/infrastructure/persistence/entities/order.orm-entity';
+import { OrderMapper } from '../../src/infrastructure/persistence/mappers/order.mapper';
 import { TypeOrmOrderRepository } from '../../src/infrastructure/persistence/repositories/typeorm-order.repository';
 
 const firstId = '00000000-0000-4000-8000-000000000001';
@@ -43,8 +52,14 @@ function setup() {
     orderBy: jest.fn().mockReturnThis(),
     getOne: jest.fn(),
   };
-  const orderRows = { count: jest.fn(), find: jest.fn() };
-  const itemRows = { find: jest.fn() };
+  const orderRows = {
+    count: jest.fn(),
+    find: jest.fn(),
+    insert: jest.fn(),
+    update: jest.fn().mockResolvedValue({ affected: 1 }),
+    createQueryBuilder: jest.fn().mockReturnValue(lookup),
+  };
+  const itemRows = { find: jest.fn(), insert: jest.fn(), delete: jest.fn() };
   const manager = {
     getRepository: jest.fn((entity: unknown) =>
       entity === OrderOrmEntity ? orderRows : itemRows,
@@ -66,6 +81,7 @@ function setup() {
     transaction,
     orderRows,
     itemRows,
+    outsideTransaction: source.getRepository,
   };
 }
 
@@ -155,5 +171,169 @@ describe('TypeOrmOrderRepository reads', () => {
       'Order count exceeds the supported range',
     );
     expect(ctx.orderRows.find).not.toHaveBeenCalled();
+  });
+});
+
+describe('TypeOrmOrderRepository writes', () => {
+  it('inserts a new empty order with its original ID and initial version', async () => {
+    const ctx = setup();
+    const candidate = Order.create({ id: firstId, tableId, staffId }, instant);
+    ctx.lookup.getOne.mockResolvedValue({
+      ...order(firstId),
+      version: 1,
+      items: [],
+    });
+
+    const saved = await ctx.reads.save(candidate, null);
+
+    expect(ctx.transaction).toHaveBeenCalledWith(
+      'READ COMMITTED',
+      expect.any(Function),
+    );
+    expect(ctx.orderRows.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ id: firstId, version: 1 }),
+    );
+    expect(ctx.orderRows.update).not.toHaveBeenCalled();
+    expect(ctx.itemRows.delete).not.toHaveBeenCalled();
+    expect(ctx.itemRows.insert).not.toHaveBeenCalled();
+    expect(ctx.outsideTransaction).not.toHaveBeenCalled();
+    expect(saved).not.toBe(candidate);
+    expect(saved.version).toBe(1);
+  });
+
+  it('checks version before replacing only this order’s lines and returns the reloaded aggregate', async () => {
+    const ctx = setup();
+    const line = item(secondId, firstId);
+    const candidate = OrderMapper.toDomain({
+      ...order(firstId),
+      items: [line],
+    });
+    candidate.updateItemQuantity(secondId, 3);
+    const snapshot = { ...line, quantity: 3 };
+    ctx.lookup.getOne.mockResolvedValue({
+      ...order(firstId),
+      version: 3,
+      items: [snapshot],
+    });
+
+    const saved = await ctx.reads.save(candidate, 2);
+
+    expect(ctx.orderRows.update).toHaveBeenCalledWith(
+      { id: firstId, version: 2 },
+      expect.objectContaining({ version: expect.any(Function) }),
+    );
+    const [, update] = ctx.orderRows.update.mock.calls[0] as [
+      unknown,
+      { version: () => string },
+    ];
+    expect(update.version()).toBe('"version" + 1');
+    expect(ctx.itemRows.delete).toHaveBeenCalledWith({ orderId: firstId });
+    expect(ctx.itemRows.insert).toHaveBeenCalledWith([snapshot]);
+    const calls = [
+      ctx.orderRows.update,
+      ctx.itemRows.delete,
+      ctx.itemRows.insert,
+      ctx.lookup.getOne,
+    ].map((method) => method.mock.invocationCallOrder[0]);
+    expect(calls).toEqual([...calls].sort((a, b) => a - b));
+    expect(ctx.outsideTransaction).not.toHaveBeenCalled();
+    expect(saved.version).toBe(3);
+    expect(saved.items[0].quantity).toBe(3);
+    expect(candidate.version).toBe(2);
+  });
+
+  it('saves removal of the last line without inserting a replacement', async () => {
+    const ctx = setup();
+    const candidate = OrderMapper.toDomain({
+      ...order(firstId),
+      items: [item(secondId, firstId)],
+    });
+    candidate.removeItem(secondId);
+    ctx.lookup.getOne.mockResolvedValue({
+      ...order(firstId),
+      version: 3,
+      items: [],
+    });
+
+    const saved = await ctx.reads.save(candidate, 2);
+
+    expect(ctx.itemRows.delete).toHaveBeenCalledWith({ orderId: firstId });
+    expect(ctx.itemRows.insert).not.toHaveBeenCalled();
+    expect(saved.items).toEqual([]);
+    expect(saved.version).toBe(3);
+  });
+
+  it('rejects a stale update before touching items', async () => {
+    const ctx = setup();
+    ctx.orderRows.update.mockResolvedValue({ affected: 0 });
+    const candidate = OrderMapper.toDomain({ ...order(firstId), items: [] });
+
+    await expect(ctx.reads.save(candidate, 2)).rejects.toMatchObject({
+      code: 'VERSION_CONFLICT',
+    });
+
+    expect(ctx.itemRows.delete).not.toHaveBeenCalled();
+    expect(ctx.itemRows.insert).not.toHaveBeenCalled();
+    expect(ctx.lookup.getOne).not.toHaveBeenCalled();
+  });
+
+  it('lets an item failure reject the transaction callback instead of completing the save', async () => {
+    const ctx = setup();
+    const failure = new Error('item insert failed');
+    ctx.itemRows.insert.mockRejectedValue(failure);
+    const candidate = OrderMapper.toDomain({
+      ...order(firstId),
+      items: [item(secondId, firstId)],
+    });
+
+    await expect(ctx.reads.save(candidate, 2)).rejects.toBe(failure);
+
+    expect(ctx.orderRows.update).toHaveBeenCalledTimes(1);
+    expect(ctx.itemRows.delete).toHaveBeenCalledTimes(1);
+    expect(ctx.lookup.getOne).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['orders_pkey', OrderIdentityConflictError],
+    ['uq_orders_open_table', OpenOrderConflictError],
+  ] as const)(
+    'translates the %s constraint violation',
+    async (constraint, ConflictError) => {
+      const ctx = setup();
+      const failure = new QueryFailedError(
+        'INSERT',
+        [],
+        Object.assign(new Error(), { code: '23505', constraint }),
+      );
+      ctx.orderRows.insert.mockRejectedValue(failure);
+      const candidate = Order.create(
+        { id: firstId, tableId, staffId },
+        instant,
+      );
+
+      await expect(ctx.reads.save(candidate, null)).rejects.toBeInstanceOf(
+        ConflictError,
+      );
+      expect(ctx.itemRows.insert).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not treat a duplicate item ID as a duplicate order ID', async () => {
+    const ctx = setup();
+    const failure = new QueryFailedError(
+      'INSERT',
+      [],
+      Object.assign(new Error(), {
+        code: '23505',
+        constraint: 'order_items_pkey',
+      }),
+    );
+    ctx.itemRows.insert.mockRejectedValue(failure);
+    const candidate = OrderMapper.toDomain({
+      ...order(firstId),
+      items: [item(secondId, firstId)],
+    });
+
+    await expect(ctx.reads.save(candidate, 2)).rejects.toBe(failure);
   });
 });

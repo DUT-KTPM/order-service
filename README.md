@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Persistence slices 6a–6c add ORM mapping, the initial migration and order repository reads. Repository writes, business APIs and HTTP adapters are future work.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Persistence slices 6a–6d add ORM mapping, the initial migration and Order repository reads and writes. Live persistence tests, business APIs and HTTP adapters follow later.
 
 ## Install and run
 
@@ -37,7 +37,7 @@ Tests cover Domain and Application create/item/query/cancel and all internal che
 
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
 - `src/application`: all 12 planned use cases (create, item operations, queries, cancel and internal read/prepare/mark-paid/abort), plain inputs/outputs, User/Table/Menu/ID generator ports, shared authorization and typed errors.
-- `src/infrastructure`: configuration, Order persistence entities, mapper, initial migration and read methods. Repository writes and external gateways/DTOs are future steps.
+- `src/infrastructure`: configuration, Order persistence entities, mapper, initial migration and Order repository. External gateways/DTOs are future steps.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
 - `test/unit`, `test/integration`, `test/e2e`: separate Jest projects.
@@ -165,7 +165,13 @@ The .env.example file contains placeholders only. Keep real URLs local and out o
 
 `TypeOrmOrderRepository` reads one order by ID or looks up the OPEN order for a table, including an order locked for checkout. A left join loads all item rows and preserves empty orders. Missing orders return null. Results pass through `OrderMapper.toDomain`.
 
-History uses the same optional table/status filters for the count and page. It sorts parent orders by `createdAt DESC, id DESC`, then applies offset `(page - 1) * limit` and limit. It fetches item rows for the page in one batch and groups them by order ID. A short PostgreSQL REPEATABLE READ transaction keeps the count, page and items on the same snapshot within that call. An out-of-range page returns an empty list with the filtered total. The repository currently exposes the three read methods. The save path and use-case wiring follow later.
+History uses the same optional table/status filters for the count and page. It sorts parent orders by `createdAt DESC, id DESC`, then applies offset `(page - 1) * limit` and limit. It fetches item rows for the page in one batch and groups them by order ID. A short PostgreSQL REPEATABLE READ transaction keeps the count, page and items on the same snapshot within that call. An out-of-range page returns an empty list with the filtered total.
+
+## Persistence slice 6d
+
+`save(order, null)` inserts a new order. With a numeric expected version, the repository updates the order using both its ID and that version in the SQL condition. The same update increments the stored version. An affected-row count of zero results in `VERSION_CONFLICT`, before any item write. Application handles no-op requests before calling `save`.
+
+Once the order update succeeds, the repository replaces only that order's item rows with the aggregate's current snapshot, preserving line IDs, recorded names and prices. All work uses the same transaction manager, including the final read of the saved aggregate. An item error rolls back the parent update, version change and item operations. Duplicate order ID and duplicate OPEN order per table are translated from their specific PostgreSQL constraints. Unit tests exercise the repository flow with a fake transaction manager. PostgreSQL rollback and concurrent writes are verified in the persistence integration step.
 
 ## Container
 

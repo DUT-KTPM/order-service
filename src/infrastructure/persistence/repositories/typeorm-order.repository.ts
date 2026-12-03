@@ -1,6 +1,15 @@
-import { DataSource, FindOptionsWhere, In } from 'typeorm';
+import {
+  DataSource,
+  FindOptionsWhere,
+  In,
+  QueryFailedError,
+  Repository,
+} from 'typeorm';
 import type { Order } from '../../../domain/entities/order';
 import { OrderStatus } from '../../../domain/enums/order-status';
+import { OpenOrderConflictError } from '../../../domain/errors/open-order-conflict.error';
+import { OrderRuleError } from '../../../domain/errors/order-errors';
+import { OrderIdentityConflictError } from '../../../domain/errors/order-identity-conflict.error';
 import type {
   IOrderRepository,
   OrderListQuery,
@@ -10,10 +19,10 @@ import { OrderItemOrmEntity } from '../entities/order-item.orm-entity';
 import { OrderOrmEntity } from '../entities/order.orm-entity';
 import { OrderMapper } from '../mappers/order.mapper';
 
-export class TypeOrmOrderRepository implements Pick<
-  IOrderRepository,
-  'findById' | 'findOpenByTableId' | 'findPage'
-> {
+// Stay below PostgreSQL's parameter limit for bulk inserts.
+const ITEM_INSERT_BATCH_SIZE = 1000;
+
+export class TypeOrmOrderRepository implements IOrderRepository {
   constructor(private readonly dataSource: DataSource) {}
 
   findById(id: string): Promise<Order | null> {
@@ -71,12 +80,82 @@ export class TypeOrmOrderRepository implements Pick<
     });
   }
 
+  async save(order: Order, expectedVersion: number | null): Promise<Order> {
+    if (expectedVersion !== null && order.version !== expectedVersion) {
+      throw new OrderRuleError('VERSION_CONFLICT');
+    }
+    const { items, ...row } = OrderMapper.toPersistence(order);
+
+    try {
+      return await this.dataSource.transaction(
+        'READ COMMITTED',
+        async (manager) => {
+          const orders = manager.getRepository(OrderOrmEntity);
+          const lines = manager.getRepository(OrderItemOrmEntity);
+
+          if (expectedVersion === null) {
+            await orders.insert(row);
+          } else {
+            const updated = await orders.update(
+              { id: row.id, version: expectedVersion },
+              {
+                status: row.status,
+                checkoutId: row.checkoutId,
+                updatedAt: row.updatedAt,
+                closedAt: row.closedAt,
+                version: () => '"version" + 1',
+              },
+            );
+            if (updated.affected !== 1) {
+              throw new OrderRuleError('VERSION_CONFLICT');
+            }
+
+            // Only replace this order's lines after winning the version check.
+            await lines.delete({ orderId: row.id });
+          }
+
+          for (
+            let offset = 0;
+            offset < items.length;
+            offset += ITEM_INSERT_BATCH_SIZE
+          ) {
+            await lines.insert(
+              items.slice(offset, offset + ITEM_INSERT_BATCH_SIZE),
+            );
+          }
+
+          const saved = await this.findOne({ id: row.id }, orders);
+          if (!saved) throw new Error('Saved order could not be reloaded');
+          return saved;
+        },
+      );
+    } catch (error) {
+      if (error instanceof QueryFailedError) {
+        const { code, constraint } = error.driverError as Error & {
+          code?: string;
+          constraint?: string;
+        };
+        if (code === '23505') {
+          if (constraint === 'orders_pkey' && expectedVersion === null) {
+            throw new OrderIdentityConflictError();
+          }
+          if (constraint === 'uq_orders_open_table') {
+            throw new OpenOrderConflictError();
+          }
+        }
+      }
+      throw error;
+    }
+  }
+
   private async findOne(
     where: FindOptionsWhere<OrderOrmEntity>,
+    orders: Repository<OrderOrmEntity> = this.dataSource.getRepository(
+      OrderOrmEntity,
+    ),
   ): Promise<Order | null> {
     // Both lookups match at most one order by the primary key or OPEN-table index.
-    const row = await this.dataSource
-      .getRepository(OrderOrmEntity)
+    const row = await orders
       .createQueryBuilder('orders')
       .leftJoinAndSelect('orders.items', 'items')
       .where(where)
