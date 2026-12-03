@@ -4,7 +4,11 @@ Unit: Money validation/arithmetic/overflow; OrderItem validation, rehydration, s
 
 Application unit: CreateOrderUseCase with fake repository/User/Table ports; verified-actor propagation, current ACTIVE STAFF checks, lookup-before-occupy, first creation and terminal replay, payload/actor mismatch, translated table failures, ambiguous outcomes and identity/OPEN-table conflict handling. Tests prove Application branching and call order only; they do not exercise real HTTP, DB constraints, CAS or distributed concurrency.
 
-Run `npm test` for all three projects; `npm run test:unit`, `npm run test:integration` and `npm run test:e2e` select a project. Test-only routes never belong to production AppModule. Future DB integration tests require an isolated owned database and must be explicit; none are implemented in this phase.
+Run `npm test` for all three projects; `npm run test:unit`, `npm run test:integration` and `npm run test:e2e` select a project. Test-only routes never belong to production AppModule.
+
+The Order persistence suite runs only when `ORDER_TEST_DATABASE_URL` is set. Use a disposable PostgreSQL database named `order_service_test` listening on TCP at `127.0.0.1`. Set the URL with its port and credentials in the test process, then run `npm run test:integration -- --runTestsByPath test/integration/order-persistence.spec.ts`. The suite applies the Order migration, inserts test orders and leaves disposal to the caller. It never reads the service's runtime or migration URLs.
+
+The rollback scenario uses a real duplicate item ID owned by a different order. After PostgreSQL rejects the insert, the test reloads both orders to check that their original versions and items are intact. The concurrency scenario holds a row lock until both UPDATE statements are waiting in PostgreSQL. It then verifies one successful save, one `VERSION_CONFLICT`, and a stored version increment of exactly one.
 
 Application item tests: fake Menu/User/ID generator and detached order store; official Menu snapshots, merging/new-price lines, increase/decrease/no-op/remove rules, current STAFF authorization, versions, State/lock checks, malformed/missing/unavailable Menu data, overflow, simulated CAS conflict and ambiguous save. Fake version increments model the future repository contract; no real DB/HTTP/concurrent writes are exercised. Application checkout use cases are complete; real persistence/HTTP integration remains future work.
 
