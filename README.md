@@ -44,6 +44,14 @@ Tests cover Domain and Application create/item/query/cancel and all internal che
 
 Domain/Application must stay independent of NestJS/ORM/HTTP DTOs. No Domain BaseEntity or shared code package. See [AGENTS.md](AGENTS.md).
 
+## API slice 7c: Menu and Table gateways
+
+`HttpMenuGateway` reads current product name, price and status from `GET /internal/products/{id}`. An unavailable product is still a valid result for Application to evaluate. Only HTTP 404 with the contract code `PRODUCT_NOT_FOUND` returns null.
+
+`HttpTableGateway` calls `POST /internal/tables/{id}/occupy` or `/release` with `{ orderId }`. Occupy checks that the response identifies the requested table and owner. A valid `released: false` means the table no longer belongs to the request's order. The adapter preserves documented Table errors and rejects inconsistent responses. The use cases continue to handle uncertain writes and reconciliation.
+
+Configure the HTTP(S) origins as `MENU_SERVICE_URL` and `TABLE_SERVICE_URL`, with `ORDER_SERVICE_TOKEN` provisioned for the `order` caller. Requests have a two-second timeout and reject redirects. The adapters make one attempt per operation. Public mutation API wiring is slice 7d.
+
 ## Step 1: Money
 
 `src/domain/value-objects/money.ts` represents an immutable integer VND amount from 0 to Number.MAX_SAFE_INTEGER (9007199254740991). Zero supports the total of an empty order; OrderItem enforces positive unit prices. There is no currency field because the service uses VND only.
