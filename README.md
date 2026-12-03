@@ -37,7 +37,7 @@ Tests cover Domain and Application create/item/query/cancel and all internal che
 
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
 - `src/application`: all 12 planned use cases (create, item operations, queries, cancel and internal read/prepare/mark-paid/abort), plain inputs/outputs, User/Table/Menu/ID generator ports, shared authorization and typed errors.
-- `src/infrastructure`: config; persistence entities/mappers/repositories/migrations and external gateways/DTOs remain empty.
+- `src/infrastructure`: configuration, Order persistence entities and mapper. Repository implementations, migrations and external gateways/DTOs are future steps.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
 - `test/unit`, `test/integration`, `test/e2e`: separate Jest projects.
@@ -144,6 +144,12 @@ AbortCheckoutUseCase accepts the same identifiers and Billing caller identity. B
 Both operations use the currently loaded persistence version rather than the old preview version; prepare already checked that preview. The shared saveCheckoutOrder helper is used by prepare/mark-paid/abort. It waits for save confirmation, preserves VERSION_CONFLICT without automatic retry, and reports ambiguous outcomes as DEPENDENCY_UNAVAILABLE with orderId/checkoutId/manualReconciliationRequired=true. Abort error details retain the request checkoutId even after clearing the in-memory lock. An explicit later request rereads stored state; no background recovery or inferred rollback is added. Order does not assert paymentRecorded because it cannot inspect invoices; Billing must report known invoice commit and reconciliation details to the client when downstream work fails.
 
 Application is now complete against the planned Order use cases: create; add/update/remove item; detail/active/history reads; cancel; internal read/prepare/mark-paid/abort. Domain and Application remain framework/ORM independent. Fake tests cover all checkout branches including loaded-version CAS, state/key guards, no-op timestamps, save-before-response and failed/ambiguous saves with explicit replay. They do not prove real SQL transactions/concurrency, service authentication or Order/Billing/Table HTTP integration. The next phase is persistence; AppModule/Swagger still expose only technical health.
+
+## Persistence slice 6a
+
+`OrderOrmEntity` maps to `orders` and `OrderItemOrmEntity` maps to `order_items`. The only ORM relation is between these tables. IDs and timestamps are assigned from the Domain when mapping for persistence. The version is copied as-is for the future repository's CAS update.
+
+`OrderMapper.toDomain` requires loaded items and restores the aggregate through `Order.rehydrate`. It preserves status, checkout ID, version, timestamps and recorded item names and prices. A loaded empty order has `items: []`. PostgreSQL `bigint` prices use strings on the ORM side, with validation before conversion to Domain `Money`. Unit tests exercise both directions and build TypeORM metadata without a database connection. Runtime registration and migration are slice 6b.
 
 ## Database configuration
 
