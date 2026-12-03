@@ -3,6 +3,9 @@ import {
   createDatabaseOptions,
   createMigrationOptions,
 } from '../../src/infrastructure/config/database.config';
+import { OrderItemOrmEntity } from '../../src/infrastructure/persistence/entities/order-item.orm-entity';
+import { OrderOrmEntity } from '../../src/infrastructure/persistence/entities/order.orm-entity';
+import { CreateOrderTables1796256000000 } from '../../src/infrastructure/persistence/migrations/1796256000000-create-order-tables';
 
 describe('configuration boundaries', () => {
   it('defaults to DB-free health without connection credentials', () => {
@@ -48,9 +51,9 @@ describe('configuration boundaries', () => {
       ssl: { rejectUnauthorized: true },
       synchronize: false,
       migrationsRun: false,
-      entities: [],
       migrations: [],
     });
+    expect(options.entities).toEqual([OrderOrmEntity, OrderItemOrmEntity]);
     expect(options.url).not.toContain('sslmode');
     expect(() =>
       createDatabaseOptions(
@@ -67,10 +70,15 @@ describe('configuration boundaries', () => {
         'postgresql://ep-example-pooler.example.invalid/neondb?sslmode=require',
       ),
     ).toThrow('direct endpoint');
-    expect(
-      createMigrationOptions(
-        'postgresql://example.invalid/neondb?sslmode=verify-full',
-      ).synchronize,
-    ).toBe(false);
+    const options = createMigrationOptions(
+      'postgresql://example.invalid/neondb?sslmode=verify-full',
+    );
+    expect(options).toMatchObject({
+      ssl: { rejectUnauthorized: true },
+      synchronize: false,
+      migrationsRun: false,
+    });
+    expect(options.entities).toEqual([OrderOrmEntity, OrderItemOrmEntity]);
+    expect(options.migrations).toEqual([CreateOrderTables1796256000000]);
   });
 });

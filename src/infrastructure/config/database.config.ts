@@ -1,4 +1,7 @@
 import type { DataSourceOptions } from 'typeorm';
+import { OrderItemOrmEntity } from '../persistence/entities/order-item.orm-entity';
+import { OrderOrmEntity } from '../persistence/entities/order.orm-entity';
+import { CreateOrderTables1796256000000 } from '../persistence/migrations/1796256000000-create-order-tables';
 import { validateDatabaseUrl } from './environment';
 
 type PostgresOptions = Extract<DataSourceOptions, { type: 'postgres' }>;
@@ -16,17 +19,16 @@ export function createDatabaseOptions(
     ssl: { rejectUnauthorized: true },
     synchronize: false,
     migrationsRun: false,
-    entities: [],
+    entities: [OrderOrmEntity, OrderItemOrmEntity],
     migrations: [],
     logging: false,
   };
 }
 
-// Options only: no DataSource initialization, schema generation or migration execution.
 export function createMigrationOptions(directUrl: unknown): PostgresOptions {
   const result = createDatabaseOptions(directUrl, 'DIRECT_DATABASE_URL');
   const parsed = new URL(result.url!);
   if (parsed.hostname.includes('-pooler.'))
     throw new Error('DIRECT_DATABASE_URL must use the direct endpoint');
-  return result;
+  return { ...result, migrations: [CreateOrderTables1796256000000] };
 }

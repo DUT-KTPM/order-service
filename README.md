@@ -1,6 +1,6 @@
 # order-service
 
-CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Business APIs, repository/HTTP adapters, schema and migrations are not implemented yet.
+CSMS NestJS service, port **3004**, being implemented incrementally. Steps 1–4 implement Domain; Application slices 5a–5c add create-order, item operations, public queries and cancellation with ports and unit tests. Application slice 5d adds internal read/prepare/mark-paid/abort checkout use cases. The planned Application layer is complete with 12 use cases and fake-based unit tests. Persistence slices 6a–6b add ORM mapping and the initial migration. Business APIs and repository/HTTP adapters are future work.
 
 ## Install and run
 
@@ -37,7 +37,7 @@ Tests cover Domain and Application create/item/query/cancel and all internal che
 
 - `src/domain`: Money, OrderItem, Order/State, checkout, Domain errors and the initial IOrderRepository contract.
 - `src/application`: all 12 planned use cases (create, item operations, queries, cancel and internal read/prepare/mark-paid/abort), plain inputs/outputs, User/Table/Menu/ID generator ports, shared authorization and typed errors.
-- `src/infrastructure`: configuration, Order persistence entities and mapper. Repository implementations, migrations and external gateways/DTOs are future steps.
+- `src/infrastructure`: configuration, Order persistence entities, mapper and initial migration. Repository implementations and external gateways/DTOs are future steps.
 - `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
 - `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
 - `test/unit`, `test/integration`, `test/e2e`: separate Jest projects.
@@ -149,13 +149,17 @@ Application is now complete against the planned Order use cases: create; add/upd
 
 `OrderOrmEntity` maps to `orders` and `OrderItemOrmEntity` maps to `order_items`. The only ORM relation is between these tables. IDs and timestamps are assigned from the Domain when mapping for persistence. The version is copied as-is for the future repository's CAS update.
 
-`OrderMapper.toDomain` requires loaded items and restores the aggregate through `Order.rehydrate`. It preserves status, checkout ID, version, timestamps and recorded item names and prices. A loaded empty order has `items: []`. PostgreSQL `bigint` prices use strings on the ORM side, with validation before conversion to Domain `Money`. Unit tests exercise both directions and build TypeORM metadata without a database connection. Runtime registration and migration are slice 6b.
+`OrderMapper.toDomain` requires loaded items and restores the aggregate through `Order.rehydrate`. It preserves status, checkout ID, version, timestamps and recorded item names and prices. A loaded empty order has `items: []`. PostgreSQL `bigint` prices use strings on the ORM side, with validation before conversion to Domain `Money`. Unit tests exercise both directions and build TypeORM metadata without a database connection.
 
 ## Database configuration
 
-This service owns one independent Neon Project and its default **neondb**; each other service has its own project/credentials even though the database name is identical. Set DATABASE_ENABLED=true and a local DATABASE_URL only when intentionally checking your owned project. Neon requires TLS; configuration verifies certificates and rejects non-TLS URLs. synchronize and migrationsRun are always false. No schema creation occurs. DIRECT_DATABASE_URL is the non-pooler URL to the same owned project/neondb, reserved for future explicit migrations; createMigrationOptions only builds options, it does not run migrations. There is no migration CLI/script or migration yet.
+Order owns one independent Neon project and its neondb database. When DATABASE_ENABLED=true, NestJS uses DATABASE_URL and registers both Order ORM entities. With DATABASE_ENABLED=false, health runs without connecting to PostgreSQL. Both paths that connect to Neon use TLS with certificate verification and keep synchronize and migrationsRun disabled.
 
-.env.example contains empty placeholders; never commit real .env, URLs, keys or tokens. Startup errors are redacted. PostgreSQL Docker remains an explicitly configured offline fallback in the overall design; it is not provisioned here. This initialization config intentionally targets Neon/neondb; a later approved offline configuration must preserve separate local databases/roles.
+Slice 6b adds CreateOrderTables1796256000000. Its up method creates orders, order_items, the local order-item foreign key and the indexes and checks defined in the approved schema. In particular, the partial unique index prevents two OPEN orders for one table. Its down method drops order_items before orders and would delete their data.
+
+After the target database has been reviewed, run npm run migration:run from the service root. The command builds the service, then runs the compiled migration entry point. Supply DIRECT_DATABASE_URL through the process environment or a local .env file. It must use the direct endpoint for the same owned project and database. The command uses a separate DataSource and explicitly applies pending migrations in one transaction. TypeORM records applied migrations in its migration history table. Run a single migration process per database.
+
+The .env.example file contains placeholders only. Keep real URLs local and out of logs. The migration is ready for an approved database run. Live migration and PostgreSQL constraint checks remain part of persistence verification.
 
 ## Container
 
