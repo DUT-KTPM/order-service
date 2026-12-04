@@ -5,12 +5,13 @@ type InternalRequest =
   | { readonly method: 'POST'; readonly body: object };
 
 export async function requestInternalJson(
-  options: InternalHttpOptions,
+  options: InternalHttpOptions | null,
   path: string,
   operation: string,
   allowedStatuses: readonly number[],
   request: InternalRequest,
 ): Promise<{ status: number; body: unknown }> {
+  if (!options) throw new Error(operation + ' service URL is not configured');
   const signal = AbortSignal.timeout(options.timeoutMs);
   const headers: Record<string, string> = {
     Accept: 'application/json',

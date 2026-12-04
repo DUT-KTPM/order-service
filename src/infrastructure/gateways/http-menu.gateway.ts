@@ -11,7 +11,7 @@ import { parseMenuProductResponse } from '../external-dtos/menu-product.response
 import { requestInternalJson } from './internal-http';
 
 export class HttpMenuGateway implements IMenuGateway {
-  constructor(private readonly options: InternalHttpOptions) {}
+  constructor(private readonly options: InternalHttpOptions | null) {}
 
   async getProduct(productId: string): Promise<MenuProduct | null> {
     if (!isServiceUuid(productId))

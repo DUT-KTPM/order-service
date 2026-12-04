@@ -13,7 +13,7 @@ import {
 import { requestInternalJson } from './internal-http';
 
 export class HttpTableGateway implements ITableGateway {
-  constructor(private readonly options: InternalHttpOptions) {}
+  constructor(private readonly options: InternalHttpOptions | null) {}
 
   async occupy(tableId: string, orderId: string): Promise<void> {
     const body = await this.changeOwnership('occupy', tableId, orderId);

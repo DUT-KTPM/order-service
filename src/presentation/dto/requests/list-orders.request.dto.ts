@@ -2,12 +2,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsEnum, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 import { OrderStatus } from '../../../domain/enums/order-status';
-
-function parseIntegerQuery({ value }: { value: unknown }): unknown {
-  return typeof value === 'string' && /^\d+$/.test(value)
-    ? Number(value)
-    : value;
-}
+import { parseIntegerQuery } from './parse-integer-query';
 
 export class ListOrdersRequestDto {
   @ApiPropertyOptional({ format: 'uuid' })

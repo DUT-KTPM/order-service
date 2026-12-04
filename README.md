@@ -50,7 +50,7 @@ Domain/Application must stay independent of NestJS/ORM/HTTP DTOs. No Domain Base
 
 `HttpTableGateway` calls `POST /internal/tables/{id}/occupy` or `/release` with `{ orderId }`. Occupy checks that the response identifies the requested table and owner. A valid `released: false` means the table no longer belongs to the request's order. The adapter preserves documented Table errors and rejects inconsistent responses. The use cases continue to handle uncertain writes and reconciliation.
 
-Configure the HTTP(S) origins as `MENU_SERVICE_URL` and `TABLE_SERVICE_URL`, with `ORDER_SERVICE_TOKEN` provisioned for the `order` caller. Requests have a two-second timeout and reject redirects. The adapters make one attempt per operation. Public mutation API wiring is slice 7d.
+Configure the HTTP(S) origins as `MENU_SERVICE_URL` and `TABLE_SERVICE_URL`, with `ORDER_SERVICE_TOKEN` provisioned for the `order` caller. Requests have a two-second timeout and reject redirects. The adapters make one attempt per operation.
 
 ## Step 1: Money
 
@@ -194,6 +194,14 @@ With DATABASE_ENABLED=true, configure DATABASE_URL, USER_SERVICE_URL, ORDER_SERV
 GET /api/orders, GET /api/orders/active and GET /api/orders/:id require Authorization: Bearer. The guard verifies RS256, issuer csms-user-service, audience csms-api, expiry and the UUID subject. The current role and account status come from User auth-status on each read. The controller validates query/path DTOs and invokes the appropriate use case. The repository reads PostgreSQL and the controller returns { data } or { data, meta } for a list. No OPEN order for the table yields { data: null }; missing detail yields ORDER_NOT_FOUND.
 
 HTTP integration tests exercise the actual module registration, guards, DTOs, use cases and User HTTP adapter with test RSA keys, a User stub server and a fake repository. PostgreSQL behavior remains covered separately in the persistence suite.
+
+## API slice 7d: Public Order writes
+
+With `DATABASE_ENABLED=true`, Order exposes create, add item, change quantity, remove item and cancel. Each endpoint verifies the bearer JWT and checks current ACTIVE STAFF authorization through User. To use all writes, set `MENU_SERVICE_URL` and `TABLE_SERVICE_URL`. If an origin is missing, operations that call that service return `503 DEPENDENCY_UNAVAILABLE`. Reads and operations that do not call the missing service remain available.
+
+Create accepts a client-generated UUID and returns 201 for a new order or 200 for a matching replay. Item and cancel requests carry `expectedVersion` in the body, except delete, which reads it from the query string. Writes return `{ data: order }` and the saved version. Public controllers delegate price snapshots, version checks and table ownership to the existing use cases, gateways and repository. Cancel persists before asking Table to release. If release fails, the error indicates reconciliation and a later cancel request can retry release.
+
+The HTTP integration suite exercises these routes with signed JWTs, User/Menu/Table stubs over HTTP and a fake repository. Database rollback and competing version updates are covered separately in the PostgreSQL persistence suite.
 
 ## Container
 

@@ -70,6 +70,8 @@ describe('Public Order read API', () => {
 
     process.env.NODE_ENV = 'test';
     process.env.DATABASE_ENABLED = 'true';
+    delete process.env.MENU_SERVICE_URL;
+    delete process.env.TABLE_SERVICE_URL;
     process.env.DATABASE_URL =
       'postgresql://example.invalid/neondb?sslmode=require';
     process.env.USER_SERVICE_URL = 'http://127.0.0.1:' + address.port;
@@ -310,6 +312,21 @@ describe('Public Order read API', () => {
     expect(
       response.body.paths['/api/orders/{id}'].get.responses['404'],
     ).toBeDefined();
-    expect(response.body.paths['/api/orders'].post).toBeUndefined();
+    expect(response.body.paths['/api/orders'].post).toBeDefined();
+  });
+
+  it('keeps reads available when Table is not configured and reports a dependency failure on create', async () => {
+    repository.findById.mockResolvedValueOnce(null);
+    const response = await request(app.getHttpServer())
+      .post('/api/orders')
+      .set('Authorization', 'Bearer ' + jwt())
+      .send({ orderId, tableId })
+      .expect(503);
+    expect(response.body.error).toMatchObject({
+      code: 'DEPENDENCY_UNAVAILABLE',
+      details: { dependency: 'table' },
+    });
+    expect(repository.save).not.toHaveBeenCalled();
+    await get('/api/orders').expect(200);
   });
 });

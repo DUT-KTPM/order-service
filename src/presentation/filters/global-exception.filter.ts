@@ -10,14 +10,35 @@ import {
   OrderApplicationError,
   type OrderApplicationCode,
 } from '../../application/errors/order-application.error';
-import { OrderValidationError } from '../../domain/errors/order-errors';
+import { MoneyValidationError } from '../../domain/errors/money-validation.error';
+import { OrderItemValidationError } from '../../domain/errors/order-item-validation.error';
+import {
+  OrderRuleError,
+  OrderValidationError,
+  type OrderRuleCode,
+} from '../../domain/errors/order-errors';
 
-const orderErrorStatuses: Partial<Record<OrderApplicationCode, HttpStatus>> = {
+const orderErrorStatuses: Record<OrderApplicationCode, HttpStatus> = {
   UNAUTHORIZED: HttpStatus.UNAUTHORIZED,
   ACCOUNT_LOCKED: HttpStatus.FORBIDDEN,
   FORBIDDEN: HttpStatus.FORBIDDEN,
   ORDER_NOT_FOUND: HttpStatus.NOT_FOUND,
+  TABLE_NOT_FOUND: HttpStatus.NOT_FOUND,
+  PRODUCT_NOT_FOUND: HttpStatus.NOT_FOUND,
+  IDEMPOTENCY_KEY_REUSED: HttpStatus.CONFLICT,
+  TABLE_INACTIVE: HttpStatus.CONFLICT,
+  TABLE_OCCUPIED: HttpStatus.CONFLICT,
+  PRODUCT_UNAVAILABLE: HttpStatus.CONFLICT,
+  PRODUCT_PRICE_CHANGED: HttpStatus.CONFLICT,
   DEPENDENCY_UNAVAILABLE: HttpStatus.SERVICE_UNAVAILABLE,
+};
+
+const orderRuleStatuses: Partial<Record<OrderRuleCode, HttpStatus>> = {
+  ORDER_ITEM_NOT_FOUND: HttpStatus.NOT_FOUND,
+  ORDER_ALREADY_PAID: HttpStatus.CONFLICT,
+  ORDER_ALREADY_CANCELLED: HttpStatus.CONFLICT,
+  CHECKOUT_IN_PROGRESS: HttpStatus.CONFLICT,
+  VERSION_CONFLICT: HttpStatus.CONFLICT,
 };
 
 @Catch()
@@ -37,19 +58,27 @@ export class GlobalExceptionFilter implements ExceptionFilter {
             : 'HTTP_ERROR';
     let message = 'Request failed';
     let details: Record<string, unknown> | null = null;
-    const orderStatus =
-      exception instanceof OrderApplicationError
-        ? orderErrorStatuses[exception.code]
+    const ruleStatus =
+      exception instanceof OrderRuleError
+        ? orderRuleStatuses[exception.code]
         : undefined;
-    if (
-      exception instanceof OrderApplicationError &&
-      orderStatus !== undefined
-    ) {
-      status = orderStatus;
+    if (exception instanceof OrderApplicationError) {
+      status = orderErrorStatuses[exception.code];
       code = exception.code;
       message = exception.message;
       details = exception.details;
-    } else if (exception instanceof OrderValidationError) {
+    } else if (
+      exception instanceof OrderRuleError &&
+      ruleStatus !== undefined
+    ) {
+      status = ruleStatus;
+      code = exception.code;
+      message = exception.message;
+    } else if (
+      exception instanceof OrderValidationError ||
+      exception instanceof OrderItemValidationError ||
+      exception instanceof MoneyValidationError
+    ) {
       status = HttpStatus.BAD_REQUEST;
       code = exception.code;
       message = exception.message;
