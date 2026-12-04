@@ -17,6 +17,7 @@ import {
   OrderValidationError,
   type OrderRuleCode,
 } from '../../domain/errors/order-errors';
+import { BillingUnauthorizedException } from '../guards/billing-caller.guard';
 
 const orderErrorStatuses: Record<OrderApplicationCode, HttpStatus> = {
   UNAUTHORIZED: HttpStatus.UNAUTHORIZED,
@@ -33,11 +34,13 @@ const orderErrorStatuses: Record<OrderApplicationCode, HttpStatus> = {
   DEPENDENCY_UNAVAILABLE: HttpStatus.SERVICE_UNAVAILABLE,
 };
 
-const orderRuleStatuses: Partial<Record<OrderRuleCode, HttpStatus>> = {
+const orderRuleStatuses: Record<OrderRuleCode, HttpStatus> = {
   ORDER_ITEM_NOT_FOUND: HttpStatus.NOT_FOUND,
   ORDER_ALREADY_PAID: HttpStatus.CONFLICT,
   ORDER_ALREADY_CANCELLED: HttpStatus.CONFLICT,
   CHECKOUT_IN_PROGRESS: HttpStatus.CONFLICT,
+  INVALID_CHECKOUT_ID: HttpStatus.CONFLICT,
+  ORDER_IS_EMPTY: HttpStatus.UNPROCESSABLE_ENTITY,
   VERSION_CONFLICT: HttpStatus.CONFLICT,
 };
 
@@ -53,9 +56,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         ? 'VALIDATION_ERROR'
         : status === 401
           ? 'UNAUTHORIZED'
-          : status === 404
-            ? 'NOT_FOUND'
-            : 'HTTP_ERROR';
+          : status === 403
+            ? 'FORBIDDEN'
+            : status === 404
+              ? 'NOT_FOUND'
+              : 'HTTP_ERROR';
     let message = 'Request failed';
     let details: Record<string, unknown> | null = null;
     const ruleStatus =
@@ -103,7 +108,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       }
     }
     const response = host.switchToHttp().getResponse<Response>();
-    if (status === HttpStatus.UNAUTHORIZED)
+    if (
+      status === HttpStatus.UNAUTHORIZED &&
+      !(exception instanceof BillingUnauthorizedException)
+    )
       response.setHeader('WWW-Authenticate', 'Bearer');
     response.status(status).json({ error: { code, message, details } });
   }

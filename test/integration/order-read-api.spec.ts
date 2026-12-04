@@ -72,6 +72,7 @@ describe('Public Order read API', () => {
     process.env.DATABASE_ENABLED = 'true';
     delete process.env.MENU_SERVICE_URL;
     delete process.env.TABLE_SERVICE_URL;
+    delete process.env.BILLING_SERVICE_TOKEN;
     process.env.DATABASE_URL =
       'postgresql://example.invalid/neondb?sslmode=require';
     process.env.USER_SERVICE_URL = 'http://127.0.0.1:' + address.port;
@@ -313,6 +314,7 @@ describe('Public Order read API', () => {
       response.body.paths['/api/orders/{id}'].get.responses['404'],
     ).toBeDefined();
     expect(response.body.paths['/api/orders'].post).toBeDefined();
+    expect(response.body.paths['/internal/orders/{id}']).toBeUndefined();
   });
 
   it('keeps reads available when Table is not configured and reports a dependency failure on create', async () => {

@@ -3,14 +3,19 @@ import { DynamicModule, Module, type Provider } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { AbortCheckoutUseCase } from './application/use-cases/abort-checkout.use-case';
 import { AddOrderItemUseCase } from './application/use-cases/add-order-item.use-case';
 import { CancelOrderUseCase } from './application/use-cases/cancel-order.use-case';
 import { CreateOrderUseCase } from './application/use-cases/create-order.use-case';
 import { GetActiveOrderUseCase } from './application/use-cases/get-active-order.use-case';
+import { GetInternalOrderUseCase } from './application/use-cases/get-internal-order.use-case';
 import { GetOrderUseCase } from './application/use-cases/get-order.use-case';
 import { ListOrdersUseCase } from './application/use-cases/list-orders.use-case';
+import { MarkOrderPaidUseCase } from './application/use-cases/mark-order-paid.use-case';
+import { PrepareCheckoutUseCase } from './application/use-cases/prepare-checkout.use-case';
 import { RemoveOrderItemUseCase } from './application/use-cases/remove-order-item.use-case';
 import { UpdateOrderItemQuantityUseCase } from './application/use-cases/update-order-item-quantity.use-case';
+import { createBillingTokenDigest } from './infrastructure/config/billing-auth.config';
 import { createDatabaseOptions } from './infrastructure/config/database.config';
 import { validateEnvironment } from './infrastructure/config/environment';
 import { createJwtPublicKey } from './infrastructure/config/jwt.config';
@@ -25,8 +30,10 @@ import { HttpTableGateway } from './infrastructure/gateways/http-table.gateway';
 import { HttpUserGateway } from './infrastructure/gateways/http-user.gateway';
 import { TypeOrmOrderRepository } from './infrastructure/persistence/repositories/typeorm-order.repository';
 import { HealthController } from './presentation/controllers/health.controller';
+import { OrderInternalController } from './presentation/controllers/order-internal.controller';
 import { OrderReadController } from './presentation/controllers/order-read.controller';
 import { OrderWriteController } from './presentation/controllers/order-write.controller';
+import { BILLING_TOKEN_DIGEST } from './presentation/guards/billing-caller.guard';
 import { JWT_PUBLIC_KEY } from './presentation/guards/jwt-auth.guard';
 
 const orderProviders: Provider[] = [
@@ -122,6 +129,28 @@ const orderProviders: Provider[] = [
   },
 ];
 
+const billingProviders: Provider[] = [
+  {
+    provide: BILLING_TOKEN_DIGEST,
+    inject: [ConfigService],
+    useFactory: (settings: ConfigService) =>
+      createBillingTokenDigest(
+        settings.get<string>('BILLING_SERVICE_TOKEN'),
+        settings.get<string>('ORDER_SERVICE_TOKEN'),
+      ),
+  },
+  ...[
+    GetInternalOrderUseCase,
+    PrepareCheckoutUseCase,
+    MarkOrderPaidUseCase,
+    AbortCheckoutUseCase,
+  ].map((UseCase) => ({
+    provide: UseCase,
+    inject: [TypeOrmOrderRepository],
+    useFactory: (orders: TypeOrmOrderRepository) => new UseCase(orders),
+  })),
+];
+
 @Module({})
 export class AppModule {
   static async register(): Promise<DynamicModule> {
@@ -131,6 +160,9 @@ export class AppModule {
       validate: validateEnvironment,
     });
     const environment = validateEnvironment(process.env);
+    const billingEnabled =
+      environment.DATABASE_ENABLED &&
+      Boolean(process.env.BILLING_SERVICE_TOKEN);
     return {
       module: AppModule,
       imports: [
@@ -155,10 +187,12 @@ export class AppModule {
         ...(environment.DATABASE_ENABLED
           ? [OrderReadController, OrderWriteController]
           : []),
+        ...(billingEnabled ? [OrderInternalController] : []),
       ],
       providers: [
         { provide: 'SERVICE_NAME', useValue: SERVICE_NAME },
         ...(environment.DATABASE_ENABLED ? orderProviders : []),
+        ...(billingEnabled ? billingProviders : []),
       ],
     };
   }

@@ -25,6 +25,14 @@ export function configureApplication(app: INestApplication): void {
     )
     .setVersion('0.1.0')
     .addBearerAuth(undefined, 'bearerAuth')
+    .addApiKey(
+      { type: 'apiKey', name: 'X-Service-Name', in: 'header' },
+      'serviceName',
+    )
+    .addApiKey(
+      { type: 'apiKey', name: 'X-Service-Token', in: 'header' },
+      'serviceToken',
+    )
     .build();
   SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, settings));
 }

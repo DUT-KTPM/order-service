@@ -203,6 +203,14 @@ Create accepts a client-generated UUID and returns 201 for a new order or 200 fo
 
 The HTTP integration suite exercises these routes with signed JWTs, User/Menu/Table stubs over HTTP and a fake repository. Database rollback and competing version updates are covered separately in the PostgreSQL persistence suite.
 
+## API slice 7e: Internal Billing API
+
+With `DATABASE_ENABLED=true`, configure the same `BILLING_SERVICE_TOKEN` in Billing and Order to enable Order's internal routes. Use a distinct token with at least 32 printable ASCII characters and no whitespace or commas. A blank value leaves the internal routes disabled. Billing calls Order over the internal network with `X-Service-Name: billing` and `X-Service-Token`. The guard verifies both headers before supplying the authenticated caller to the controller. Keep internal routes out of the public gateway.
+
+`GET /internal/orders/{id}` returns the internal snapshot. The prepare, mark-paid and abort endpoints delegate to their checkout use cases and return the persisted version. Billing calls mark-paid after committing the invoice, and abort only when Billing establishes that compensation is safe. Order persists only its own lock and state. Invoice storage and table release during payment belong to Billing's orchestration.
+
+The integration suite exercises all four routes, service authentication, checkout errors and replay using an HTTP client and a fake Order repository.
+
 ## Container
 
 ```sh
